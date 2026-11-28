@@ -1,6 +1,8 @@
 package com.github.wekite.features.items.system.servers
 
 import android.app.AlertDialog
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import com.github.wekite.features.core.ClickableFeature
@@ -63,7 +65,41 @@ object LocalMcpFeature : ClickableFeature() {
             .setTitle("确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton("仅允许本次") { _, _ -> LocalMcpBusiness.approve(request.id) }
+            .setPositiveButton(if (request.name == "send_image" || request.name == "send_file") "选择文件" else "仅允许本次") { _, _ ->
+                if (request.name == "send_image" || request.name == "send_file") selectAttachment(context, request)
+                else LocalMcpBusiness.approve(request.id)
+            }
             .show()
+    }
+    private fun selectAttachment(context: ComponentActivity, request: LocalMcpBusiness.Request) {
+        // Register without a lifecycle owner because the settings activity is already STARTED.
+        // The unique key and explicit unregister prevent stale callbacks from approving new requests.
+        var launcher: ActivityResultLauncher<Array<String>>? = null
+        try {
+            launcher = context.activityResultRegistry.register(
+                "wekite-mcp-" + request.id, ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                launcher?.unregister()
+                if (uri == null || context.isFinishing || context.isDestroyed ||
+                    LocalMcpBusiness.pending()?.id != request.id) {
+                    LocalMcpBusiness.reject(request.id)
+                    return@register
+                }
+                val filename = runCatching { LocalMcpAttachment.displayName(uri) }.getOrElse {
+                    LocalMcpBusiness.reject(request.id)
+                    return@register
+                }
+                AlertDialog.Builder(context)
+                    .setTitle("确认发送所选附件")
+                    .setMessage(request.summary() + "\n文件：" + filename + "\n最大 10 MiB")
+                    .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
+                    .setPositiveButton("发送") { _, _ -> LocalMcpBusiness.approve(request.id, uri) }
+                    .show()
+            }
+            launcher.launch(arrayOf(if (request.name == "send_image") "image/*" else "*/*"))
+        } catch (_: Exception) {
+            launcher?.unregister()
+            LocalMcpBusiness.reject(request.id)
+        }
     }
 }

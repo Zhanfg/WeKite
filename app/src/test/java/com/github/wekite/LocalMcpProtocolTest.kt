@@ -42,7 +42,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(9, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(14, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
@@ -58,5 +58,28 @@ class LocalMcpProtocolTest {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_messages","arguments":{"conversation_id":"invalid id","sql":"SELECT 1"}}}""", "test",
             business = { _, _ -> error("must not execute") })!!
         assertEquals(-32602, result["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+    }
+    @Test fun attachmentRejectsCallerPath() {
+        val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"send_file","arguments":{"conversation_id":"wxid_test","path":"/data/private"}}}""", "test",
+            business = { _, _ -> error("must not execute") })!!
+        assertEquals(-32602, result["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+    }
+    @Test fun newToolsValidateArguments() {
+        val valid = listOf(
+            "list_unread" to buildJsonObject {},
+            "search_messages" to buildJsonObject { put("conversation_id", "wxid_test"); put("keyword", "hello") },
+            "poll_new_messages" to buildJsonObject { put("conversation_id", "wxid_test"); put("after_msg_id", "42") },
+            "send_image" to buildJsonObject { put("conversation_id", "wxid_test") },
+            "send_file" to buildJsonObject { put("conversation_id", "wxid_test") }
+        )
+        valid.forEach { (name, args) ->
+            assertTrue(com.github.wekite.features.items.system.servers.LocalMcpBusinessTools.valid(name, args))
+        }
+    }
+    @Test fun cursorRejectsNegativeAndOverflow() {
+        for (cursor in listOf("-1", "999999999999999999999", "NaN")) {
+            assertFalse(com.github.wekite.features.items.system.servers.LocalMcpBusinessTools.valid(
+                "poll_new_messages", buildJsonObject { put("conversation_id", "wxid_test"); put("after_msg_id", cursor) }))
+        }
     }
 }

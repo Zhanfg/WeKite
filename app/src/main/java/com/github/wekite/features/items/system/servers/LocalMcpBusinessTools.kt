@@ -11,6 +11,11 @@ internal object LocalMcpBusinessTools {
         Spec("list_group_members", "Request approval to list up to 50 member IDs", listOf("conversation_id")),
         Spec("get_messages", "Request approval to read up to 20 recent text messages in one conversation", listOf("conversation_id")),
         Spec("send_text", "Request on-device approval to send one text message", listOf("conversation_id", "text")),
+        Spec("list_unread", "Request approval to list up to 50 conversations with unread counters"),
+        Spec("search_messages", "Search text history in one approved conversation, up to 20 matches", listOf("conversation_id", "keyword")),
+        Spec("poll_new_messages", "Poll one approved conversation for incoming text after a cursor; start initializes cursor without reading history", listOf("conversation_id", "after_msg_id")),
+        Spec("send_image", "Request user selection and confirmation of one local image", listOf("conversation_id")),
+        Spec("send_file", "Request user selection and confirmation of one local file", listOf("conversation_id")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -37,6 +42,8 @@ internal object LocalMcpBusinessTools {
                 "conversation_id" -> text.matches(Regex("[A-Za-z0-9_@.-]{1,128}"))
                 "request_id" -> text.matches(Regex("[a-f0-9-]{36}"))
                 "text" -> text.isNotBlank() && text.length <= 1000
+                "keyword" -> text.isNotBlank() && text.length <= 128
+                "after_msg_id" -> text == "start" || (text.matches(Regex("[0-9]{1,19}")) && (text.toLongOrNull() ?: -1L) >= 0L)
                 else -> false
             }
         } && (name != "list_group_members" || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
