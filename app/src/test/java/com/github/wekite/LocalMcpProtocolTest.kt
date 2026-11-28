@@ -42,7 +42,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(25, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(29, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
@@ -109,5 +109,20 @@ class LocalMcpProtocolTest {
         assertFalse(tools.valid("set_pinned", buildJsonObject { put("conversation_id", "wxid_test"); put("enabled", "yes") }))
         assertFalse(tools.valid("share_link", buildJsonObject { put("conversation_id", "wxid_test"); put("url", "file:///private"); put("title", "test") }))
         assertFalse(tools.valid("run_read_workflow", buildJsonObject { put("conversation_id", "wxid_test"); put("steps", "send_text") }))
+    }
+    @Test fun schedulerBoundsAndReadOnly() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        fun args(delay: String, steps: String = "get_messages") = buildJsonObject {
+            put("conversation_id", "wxid_test"); put("steps", steps); put("delay_seconds", delay)
+        }
+        assertTrue(tools.valid("schedule_read_workflow", args("1")))
+        assertTrue(tools.valid("schedule_read_workflow", args("60")))
+        assertFalse(tools.valid("schedule_read_workflow", args("0")))
+        assertFalse(tools.valid("schedule_read_workflow", args("61")))
+        assertFalse(tools.valid("schedule_read_workflow", args("10", "send_text")))
+    }
+    @Test fun jobControlIsNotAnonymous() {
+        val result = call("""{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"cancel_request","arguments":{"request_id":"12345678-1234-1234-1234-123456789abc"}}}""")
+        assertEquals(-32602, result["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
     }
 }

@@ -27,6 +27,10 @@ internal object LocalMcpBusinessTools {
         Spec("share_link", "Share one approved HTTPS webpage card", listOf("conversation_id", "url", "title")),
         Spec("send_quote", "Reply to one text message in the approved conversation", listOf("conversation_id", "message_id", "text")),
         Spec("run_read_workflow", "Run 1-3 distinct read steps on one approved conversation; steps is comma-separated get_messages,get_conversation_settings,get_contact_labels", listOf("conversation_id", "steps")),
+        Spec("schedule_read_workflow", "After on-device approval, run a bounded read workflow once in 1-60 seconds", listOf("conversation_id", "steps", "delay_seconds")),
+        Spec("get_request_status", "Get current request state without consuming its result", listOf("request_id")),
+        Spec("cancel_request", "Cancel a pending or scheduled request, or stop between read workflow steps", listOf("request_id")),
+        Spec("get_capabilities", "Report current host API readiness; does not read account or chat data"),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -64,6 +68,7 @@ internal object LocalMcpBusinessTools {
                     uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null
                 }.getOrDefault(false)
                 "steps" -> LocalMcpWorkflow.parse(text) != null
+                "delay_seconds" -> text.matches(Regex("[0-9]{1,2}")) && (text.toIntOrNull() ?: 0) in 1..60
                 else -> false
             }
         } && (name != "list_group_members" || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))

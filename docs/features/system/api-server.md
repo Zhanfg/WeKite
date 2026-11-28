@@ -31,6 +31,13 @@
 
 run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个不重复的只读步骤：get_messages、get_conversation_settings、get_contact_labels）。一次明确确认后顺序执行，失败或取消停止并返回已完成步骤。仅内存执行，无自动重试、写操作、定时任务或后台订阅。后续阶段再设计授权范围、任务队列、持久化和调度。此阶段不是完整 WAE。
 
+## WAE 任务控制
+- schedule_read_workflow：与 run_read_workflow 相同的只读范围，额外提供 delay_seconds（字符串 1–60），手机确认后一次性执行；服务关闭、账号切换、授权过期时不再运行。
+- get_request_status：按 request_id 查询状态，不取走结果。
+- cancel_request：可取消等待确认、延时任务及运行中只读工作流；不可撤回已执行的宿主操作。
+- get_capabilities：认证客户端可查询数据库、会话、消息、标签 API 的粗粒度就绪状态，不读聊天或账号；不是逐方法真机兼容保证。
+当前只支持单任务、进程内一次性延时，无持久化、周期调度、后台自动回复或事件规则引擎。手机确认仍是业务执行入口。
+
 ## 真机验收
 
 1. 刷入 CI 生成的 Zygisk ZIP，确认模块原有功能正常。

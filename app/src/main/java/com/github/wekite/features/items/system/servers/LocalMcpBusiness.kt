@@ -38,32 +38,34 @@ internal object LocalMcpBusiness {
                 "share_link" -> "向指定会话分享一个网页卡片"
                 "send_quote" -> "向指定会话发送一条引用回复"
                 "run_read_workflow" -> "顺序执行以下只读工作流步骤"
+                "schedule_read_workflow" -> "延时一次性执行指定只读工作流"
                 else -> "未知请求"
             })
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
         }
     }
     private val lock = Any()
-    private val executor = Executors.newSingleThreadExecutor { task ->
+    private val executor = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "WeKite-McpBusiness").apply { isDaemon = true }
     }
     private var active = false
     private var current: Request? = null
     private var phase = ""
     private var result: JsonObject? = null
+    private var scheduled: java.util.concurrent.ScheduledFuture<*>? = null
     private fun now() = System.nanoTime()
     private fun expiration() = now() + TimeUnit.SECONDS.toNanos(120)
     private fun state(value: String, id: String? = null) = buildJsonObject {
         put("status", value)
         if (id != null) put("request_id", id)
     }
-    private fun clear() { current = null; phase = ""; result = null }
+    private fun clear() { scheduled?.cancel(false); scheduled = null; current = null; phase = ""; result = null }
     private fun expire() { if (current?.let { now() >= it.expires } == true && phase != "running") clear() }
     fun activate() = synchronized(lock) { clear(); active = true }
     fun deactivate() = synchronized(lock) { active = false; clear() }
@@ -73,6 +75,34 @@ internal object LocalMcpBusiness {
         expire()
         if (!active) return@synchronized state("unavailable")
         if (current?.let { runCatching { WeApi.selfWxId }.getOrDefault("") != it.account } == true) clear()
+        if (name == "get_capabilities") return@synchronized buildJsonObject {
+            put("status", "completed")
+            putJsonObject("readiness") {
+                put("database", WeDatabaseApi.isReady)
+                put("conversation", WeConversationApi.isActive)
+                put("message", WeMessageApi.isActive)
+                put("labels", WeContactLabelApi.isActive)
+                put("read_workflow", true)
+                put("one_shot_scheduler", true)
+            }
+            put("note", "Feature readiness is not per-method or device compatibility verification.")
+        }
+        if (name == "get_request_status" || name == "cancel_request") {
+            val id = args["request_id"]!!.jsonPrimitive.content
+            val req = current
+            if (req?.id != id) return@synchronized state("not_found")
+            if (name == "get_request_status") return@synchronized state(phase, id)
+            if (phase == "running" && req.name !in setOf("run_read_workflow", "schedule_read_workflow"))
+                return@synchronized state("already_running", id)
+            if (phase in setOf("pending", "scheduled", "running")) {
+                scheduled?.cancel(false)
+                scheduled = null
+                current = req.copy(expires = expiration())
+                phase = "cancelled"
+                result = state("cancelled", id)
+            }
+            return@synchronized state(phase, id)
+        }
         if (name == "request_result") {
             val id = args["request_id"]!!.jsonPrimitive.content
             if (current?.id != id) return@synchronized state("not_found")
@@ -105,11 +135,16 @@ internal object LocalMcpBusiness {
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
             if ((candidate.name == "send_image" || candidate.name == "send_file") != (attachment != null)) return
-            phase = "running"
+            phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
-        executor.execute {
-            val canRun = synchronized(lock) { active && current?.id == req.id && now() < req.expires }
+        val delay = req.args["delay_seconds"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        val task = executor.schedule({
+            val canRun = synchronized(lock) {
+                val allowed = active && current?.id == req.id && now() < req.expires && phase in setOf("scheduled", "running")
+                if (allowed) phase = "running"
+                allowed
+            }
             val out = if (!canRun) state("cancelled", req.id) else try {
                 check(WeApi.selfWxId == req.account)
                 val data = execute(req, attachment)
@@ -121,17 +156,22 @@ internal object LocalMcpBusiness {
                 }
             } catch (_: Exception) { state("failed", req.id) }
             synchronized(lock) {
-                if (active && current?.id == req.id) {
+                if (active && current?.id == req.id && phase == "running") {
+                    scheduled = null
                     current = req.copy(expires = expiration())
                     phase = "completed"
                     result = out
                 }
             }
+        }, delay, TimeUnit.SECONDS)
+        synchronized(lock) {
+            if (current?.id == req.id && phase == "scheduled") scheduled = task
+            else if (current?.id != req.id || phase == "cancelled") task.cancel(false)
         }
     }
 
     private fun stillApproved(req: Request): Boolean =
-        synchronized(lock) { active && current?.id == req.id && now() < req.expires } &&
+        synchronized(lock) { active && current?.id == req.id && phase == "running" && now() < req.expires } &&
             runCatching { WeApi.selfWxId == req.account }.getOrDefault(false)
 
     private fun execute(req: Request, attachment: Uri?): JsonElement {
@@ -251,7 +291,7 @@ internal object LocalMcpBusiness {
                 check(exists && stillApproved(req))
                 put("queued", WeMessageApi.sendQuoteMsgByMsgId(target, id, req.args["text"]!!.jsonPrimitive.content))
             }
-            "run_read_workflow" -> {
+            "run_read_workflow", "schedule_read_workflow" -> {
                 val steps = LocalMcpWorkflow.parse(req.args["steps"]!!.jsonPrimitive.content) ?: error("invalid steps")
                 LocalMcpWorkflow.run(steps, { stillApproved(req) }) { step ->
                     execute(req.copy(name = step, args = buildJsonObject { put("conversation_id", target) }), null)
