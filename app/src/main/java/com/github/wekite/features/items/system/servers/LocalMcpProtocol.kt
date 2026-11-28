@@ -2,7 +2,7 @@ package com.github.wekite.features.items.system.servers
 
 import kotlinx.serialization.json.*
 
-/** Stateless, deliberately narrow MCP smoke-test protocol. No account or chat data access. */
+/** Stateless, deliberately narrow MCP smoke-test protocol. Business tools require a separately authenticated callback. */
 internal object LocalMcpProtocol {
     private val versions = setOf("2025-03-26", "2025-06-18", "2025-11-25")
     private val json = Json { ignoreUnknownKeys = true }
@@ -19,7 +19,7 @@ internal object LocalMcpProtocol {
     }
 
     /** Null means a notification: HTTP transport returns 202 without a body. */
-    fun handle(body: String, versionName: String, hostInfo: () -> String = { "Host information unavailable" }): JsonObject? {
+    fun handle(body: String, versionName: String, business: ((String, JsonObject) -> JsonObject)? = null, hostInfo: () -> String = { "Host information unavailable" }): JsonObject? {
         val parsed = try {
             json.parseToJsonElement(body)
         } catch (_: Exception) {
@@ -67,10 +67,29 @@ internal object LocalMcpProtocol {
                             put("openWorldHint", false)
                         }
                     }
+                    if (business != null) LocalMcpBusinessTools.schemas().forEach { add(it) }
                 }
             }
             "tools/call" -> {
                 val name = (params?.get("name") as? JsonPrimitive)?.contentOrNull
+                if (business != null && name != null && LocalMcpBusinessTools.contains(name)) {
+                    val args = (params?.get("arguments") ?: buildJsonObject {}) as? JsonObject
+                        ?: return error(id, -32602, "Invalid arguments")
+                    if (!LocalMcpBusinessTools.valid(name, args)) return error(id, -32602, "Invalid arguments")
+                    val value = runCatching { business(name, args) }.getOrElse {
+                        buildJsonObject { put("status", "failed") }
+                    }
+                    return buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", id)
+                        putJsonObject("result") {
+                            putJsonArray("content") {
+                                addJsonObject { put("type", "text"); put("text", value.toString()) }
+                            }
+                            put("isError", value["status"] == JsonPrimitive("failed"))
+                        }
+                    }
+                }
                 if (name !in setOf("module_status", "host_info"))
                     return error(id, -32602, "Unknown tool")
                 val arguments = params?.get("arguments")
@@ -80,7 +99,7 @@ internal object LocalMcpProtocol {
                     putJsonArray("content") {
                         addJsonObject {
                             put("type", "text")
-                            put("text", if (name == "host_info") runCatching(hostInfo).getOrDefault("Host information unavailable") else "WeKite MCP preview is running; no chat/account access enabled.")
+                            put("text", if (name == "host_info") runCatching(hostInfo).getOrDefault("Host information unavailable") else "WeKite local MCP is running.")
                         }
                     }
                     put("isError", false)

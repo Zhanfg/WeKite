@@ -8,7 +8,7 @@ import com.github.wekite.features.core.Feature
 import com.github.wekite.utils.TargetProcesses
 
 @Feature(name = "本地 MCP（测试版）", categories = ["系统与隐私"],
-    description = "仅本机访问；默认关闭；仅模块状态查询，不读取聊天或账号")
+    description = "仅本机访问；默认关闭；业务请求需令牌和手机确认")
 object LocalMcpFeature : ClickableFeature() {
     override fun onEnable() {
         if (TargetProcesses.isInMain) LocalMcpServer.start()
@@ -28,7 +28,7 @@ object LocalMcpFeature : ClickableFeature() {
             text = buildString {
                 appendLine(status.label)
                 appendLine("http://127.0.0.1:${LocalMcpServer.PORT}/mcp")
-                appendLine("仅测试模块状态和版本；关闭功能后令牌失效。")
+                appendLine("诊断与需确认的业务请求；关闭服务后令牌失效。")
                 appendLine(if (LocalMcpServer.allowAnonymousDiagnostics) "本次运行：免令牌诊断" else "本次运行：令牌认证")
                 status.token?.let { appendLine("本次运行令牌："); append(it) }
             }
@@ -48,7 +48,22 @@ object LocalMcpFeature : ClickableFeature() {
                         .show()
                 }
             }
+            .setNegativeButton("业务请求") { _, _ -> review(context) }
             .setPositiveButton("关闭", null)
+            .show()
+    }
+    private fun review(context: ComponentActivity) {
+        val request = LocalMcpBusiness.pending()
+        if (request == null) {
+            AlertDialog.Builder(context).setMessage("没有待确认请求")
+                .setPositiveButton("关闭", null).show()
+            return
+        }
+        AlertDialog.Builder(context)
+            .setTitle("确认本地 MCP 请求")
+            .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
+            .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
+            .setPositiveButton("仅允许本次") { _, _ -> LocalMcpBusiness.approve(request.id) }
             .show()
     }
 }

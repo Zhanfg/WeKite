@@ -65,7 +65,8 @@ internal object LocalMcpServer {
                                     call.respond(HttpStatusCode.BadRequest)
                                     return@post
                                 }
-                                val response = LocalMcpProtocol.handle(call.receiveText(), BuildConfig.VERSION_NAME) {
+                                val business = if (hasToken(call, token)) LocalMcpBusiness::call else null
+                                val response = LocalMcpProtocol.handle(call.receiveText(), BuildConfig.VERSION_NAME, business) {
                                     buildJsonObject {
                                         put("moduleVersion", BuildConfig.VERSION_NAME)
                                         put("hostVersion", HostInfo.versionName)
@@ -93,6 +94,7 @@ internal object LocalMcpServer {
                 try {
                     server.start(wait = false)
                     stopAction = { server.stop(0, 1000) }
+                    if (requested) LocalMcpBusiness.activate()
                     status = if (requested) Status("运行中", token) else Status("正在停止")
                 } catch (e: Exception) {
                     runCatching { server.stop(0, 1000) }
@@ -107,6 +109,7 @@ internal object LocalMcpServer {
     fun stop() {
         requested = false
         allowAnonymousDiagnostics = false
+        LocalMcpBusiness.deactivate()
         status = Status("正在停止")
         worker.execute {
             try {
@@ -120,6 +123,12 @@ internal object LocalMcpServer {
         }
     }
 
+    private fun hasToken(call: ApplicationCall, token: String): Boolean =
+        requested && MessageDigest.isEqual(
+            call.request.header("Authorization").orEmpty().toByteArray(Charsets.UTF_8),
+            ("Bearer " + token).toByteArray(Charsets.UTF_8)
+        )
+
     private suspend fun authorize(call: ApplicationCall, token: String): Boolean {
         // Reject browser origins and unexpected Host headers (DNS rebinding defense).
         if (call.request.header("Origin") != null ||
@@ -129,10 +138,7 @@ internal object LocalMcpServer {
         }
         val presented = call.request.header("Authorization").orEmpty()
         if (requested && allowAnonymousDiagnostics && presented.isEmpty()) return true
-        if (!requested || !MessageDigest.isEqual(
-                presented.toByteArray(Charsets.UTF_8),
-                ("Bearer " + token).toByteArray(Charsets.UTF_8)
-            )) {
+        if (!hasToken(call, token)) {
             call.response.headers.append("WWW-Authenticate", "Bearer")
             call.respond(HttpStatusCode.Unauthorized)
             return false
