@@ -2,7 +2,7 @@ package com.github.wekite.features.items.system.servers
 
 import kotlinx.serialization.json.*
 
-/** Stateless, deliberately narrow MCP smoke-test protocol. No host data access. */
+/** Stateless, deliberately narrow MCP smoke-test protocol. No account or chat data access. */
 internal object LocalMcpProtocol {
     private val versions = setOf("2025-03-26", "2025-06-18", "2025-11-25")
     private val json = Json { ignoreUnknownKeys = true }
@@ -19,7 +19,7 @@ internal object LocalMcpProtocol {
     }
 
     /** Null means a notification: HTTP transport returns 202 without a body. */
-    fun handle(body: String, versionName: String): JsonObject? {
+    fun handle(body: String, versionName: String, hostInfo: () -> String = { "Host information unavailable" }): JsonObject? {
         val parsed = try {
             json.parseToJsonElement(body)
         } catch (_: Exception) {
@@ -53,9 +53,9 @@ internal object LocalMcpProtocol {
             "ping" -> buildJsonObject {}
             "tools/list" -> buildJsonObject {
                 putJsonArray("tools") {
-                    addJsonObject {
-                        put("name", "module_status")
-                        put("description", "Return local MCP preview status, without account or chat data.")
+                    for ((name, description) in listOf("module_status" to "Return local MCP status", "host_info" to "Return app and Android version and loader information")) addJsonObject {
+                        put("name", name)
+                        put("description", description)
                         putJsonObject("inputSchema") {
                             put("type", "object")
                             putJsonObject("properties") {}
@@ -70,16 +70,17 @@ internal object LocalMcpProtocol {
                 }
             }
             "tools/call" -> {
-                if (params?.get("name") != JsonPrimitive("module_status"))
+                val name = (params?.get("name") as? JsonPrimitive)?.contentOrNull
+                if (name !in setOf("module_status", "host_info"))
                     return error(id, -32602, "Unknown tool")
                 val arguments = params?.get("arguments")
                 if (arguments != null && arguments != buildJsonObject {})
-                    return error(id, -32602, "module_status takes no arguments")
+                    return error(id, -32602, "This tool takes no arguments")
                 buildJsonObject {
                     putJsonArray("content") {
                         addJsonObject {
                             put("type", "text")
-                            put("text", "WeKite MCP preview is running; no chat/account access enabled.")
+                            put("text", if (name == "host_info") runCatching(hostInfo).getOrDefault("Host information unavailable") else "WeKite MCP preview is running; no chat/account access enabled.")
                         }
                     }
                     put("isError", false)

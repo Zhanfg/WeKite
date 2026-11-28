@@ -8,8 +8,8 @@
 - 关闭开关后立即拒绝请求并异步停止服务器；重启微信时若已开启，会重新启动并生成新令牌。
 - 无浏览器 Origin/CORS 支持；仅允许 Host 为 `127.0.0.1:3001`。
 - 支持有 Content-Length 的 JSON POST，最大 16 KiB。无 SSE/会话管理，GET /mcp 返回 405。
-- MCP 方法：initialize、ping、tools/list、tools/call（仅 module_status）。
-- GET /health 同样需要认证。没有外网请求。
+- MCP 方法：initialize、ping、tools/list、tools/call（module_status、host_info）。
+- GET /health 默认同样需要认证。没有外网请求。功能详情可明确开启本次运行的免令牌诊断模式；仅限无账号/聊天数据的诊断工具，停止服务后恢复认证。不得将此模式扩展到敏感接口。
 
 ## 真机验收
 

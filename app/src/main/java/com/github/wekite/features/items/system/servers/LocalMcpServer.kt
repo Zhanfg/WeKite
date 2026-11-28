@@ -1,6 +1,11 @@
 package com.github.wekite.features.items.system.servers
 
 import com.github.wekite.BuildConfig
+import com.github.wekite.utils.HostInfo
+import com.github.wekite.loader.startup.StartupInfo
+import android.os.Build
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.*
@@ -26,6 +31,12 @@ internal object LocalMcpServer {
         private set
     private var stopAction: (() -> Unit)? = null
     @Volatile private var requested = false
+    @Volatile var allowAnonymousDiagnostics = false
+        private set
+
+    fun setAnonymousDiagnostics(enabled: Boolean) {
+        allowAnonymousDiagnostics = enabled && requested
+    }
 
     fun start() {
         requested = true
@@ -54,7 +65,14 @@ internal object LocalMcpServer {
                                     call.respond(HttpStatusCode.BadRequest)
                                     return@post
                                 }
-                                val response = LocalMcpProtocol.handle(call.receiveText(), BuildConfig.VERSION_NAME)
+                                val response = LocalMcpProtocol.handle(call.receiveText(), BuildConfig.VERSION_NAME) {
+                                    buildJsonObject {
+                                        put("moduleVersion", BuildConfig.VERSION_NAME)
+                                        put("hostVersion", HostInfo.versionName)
+                                        put("androidSdk", Build.VERSION.SDK_INT)
+                                        put("loader", StartupInfo.loaderService.loaderName)
+                                    }.toString()
+                                }
                                 if (response == null) call.respond(HttpStatusCode.Accepted)
                                 else call.respondText(response.toString(), ContentType.Application.Json)
                             }
@@ -88,6 +106,7 @@ internal object LocalMcpServer {
 
     fun stop() {
         requested = false
+        allowAnonymousDiagnostics = false
         status = Status("正在停止")
         worker.execute {
             try {
@@ -109,6 +128,7 @@ internal object LocalMcpServer {
             return false
         }
         val presented = call.request.header("Authorization").orEmpty()
+        if (requested && allowAnonymousDiagnostics && presented.isEmpty()) return true
         if (!requested || !MessageDigest.isEqual(
                 presented.toByteArray(Charsets.UTF_8),
                 ("Bearer " + token).toByteArray(Charsets.UTF_8)
