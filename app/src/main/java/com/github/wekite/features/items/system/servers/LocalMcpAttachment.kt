@@ -22,12 +22,13 @@ internal object LocalMcpAttachment {
             .ifBlank { "attachment" }
     }
 
-    fun stage(uri: Uri, image: Boolean): Selected {
+    fun stage(uri: Uri, image: Boolean, video: Boolean = false): Selected {
         require(uri.scheme == "content")
         val app = HostInfo.application
         val resolver = app.contentResolver
         val name = displayName(uri)
         if (image) require(resolver.getType(uri)?.startsWith("image/") == true)
+        if (video) require(resolver.getType(uri)?.startsWith("video/") == true)
         val root = File(app.cacheDir, "wekite-mcp-attachments")
         check(root.isDirectory || root.mkdirs())
         val existing = root.listFiles().orEmpty()

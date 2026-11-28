@@ -32,14 +32,17 @@ object LocalMcpFeature : ClickableFeature() {
                 appendLine("http://127.0.0.1:${LocalMcpServer.PORT}/mcp")
                 appendLine("诊断与需确认的业务请求；关闭服务后令牌失效。")
                 appendLine(if (LocalMcpServer.allowAnonymousDiagnostics) "本次运行：免令牌诊断" else "本次运行：令牌认证")
+                appendLine(if (LocalMcpBusiness.hasReadGrant()) "存在临时只读授权" else "无临时只读授权")
                 status.token?.let { appendLine("本次运行令牌："); append(it) }
             }
         }
         AlertDialog.Builder(context)
             .setTitle("本地 MCP 测试")
             .setView(message)
-            .setNeutralButton(if (LocalMcpServer.allowAnonymousDiagnostics) "恢复令牌认证" else "本次免令牌诊断") { _, _ ->
-                if (LocalMcpServer.allowAnonymousDiagnostics) {
+            .setNeutralButton(if (LocalMcpBusiness.hasReadGrant()) "撤销只读授权" else if (LocalMcpServer.allowAnonymousDiagnostics) "恢复令牌认证" else "本次免令牌诊断") { _, _ ->
+                if (LocalMcpBusiness.hasReadGrant()) {
+                    LocalMcpBusiness.revokeReadGrant()
+                } else if (LocalMcpServer.allowAnonymousDiagnostics) {
                     LocalMcpServer.setAnonymousDiagnostics(false)
                 } else if (status.token != null) {
                     AlertDialog.Builder(context)
@@ -57,19 +60,29 @@ object LocalMcpFeature : ClickableFeature() {
     private fun review(context: ComponentActivity) {
         val request = LocalMcpBusiness.pending()
         if (request == null) {
-            AlertDialog.Builder(context).setMessage("没有待确认请求")
-                .setPositiveButton("关闭", null).show()
+            val dialog = AlertDialog.Builder(context).setMessage("没有待确认请求")
+                .setPositiveButton("关闭", null)
+            if (LocalMcpBusiness.hasReadGrant()) dialog.setNeutralButton("撤销只读授权") { _, _ -> LocalMcpBusiness.revokeReadGrant() }
+            dialog.show()
             return
         }
-        AlertDialog.Builder(context)
+        val dialog = AlertDialog.Builder(context)
             .setTitle("确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton(if (request.name == "send_image" || request.name == "send_file") "选择文件" else "仅允许本次") { _, _ ->
-                if (request.name == "send_image" || request.name == "send_file") selectAttachment(context, request)
+            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video")) "选择文件" else "仅允许本次") { _, _ ->
+                if (request.name in setOf("send_image", "send_file", "send_video")) selectAttachment(context, request)
                 else LocalMcpBusiness.approve(request.id)
             }
-            .show()
+        if (request.name in LocalMcpReadGrant.eligible) dialog.setNeutralButton("临时只读授权") { _, _ ->
+            AlertDialog.Builder(context)
+                .setTitle("授权同一会话和工具")
+                .setMessage(request.summary() + "\n\n本次操作及随后最多 10 次同类读取，10 分钟内有效。可在业务请求界面撤销，不含发送、搜索或其他会话。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("授权") { _, _ -> LocalMcpBusiness.grantReadAndApprove(request.id) }
+                .show()
+        } else if (LocalMcpBusiness.hasReadGrant()) dialog.setNeutralButton("撤销只读授权") { _, _ -> LocalMcpBusiness.revokeReadGrant() }
+        dialog.show()
     }
     private fun selectAttachment(context: ComponentActivity, request: LocalMcpBusiness.Request) {
         // Register without a lifecycle owner because the settings activity is already STARTED.
@@ -96,7 +109,7 @@ object LocalMcpFeature : ClickableFeature() {
                     .setPositiveButton("发送") { _, _ -> LocalMcpBusiness.approve(request.id, uri) }
                     .show()
             }
-            launcher.launch(arrayOf(if (request.name == "send_image") "image/*" else "*/*"))
+            launcher.launch(arrayOf(when (request.name) { "send_image" -> "image/*"; "send_video" -> "video/*"; else -> "*/*" }))
         } catch (_: Exception) {
             launcher?.unregister()
             LocalMcpBusiness.reject(request.id)

@@ -31,6 +31,10 @@ internal object LocalMcpBusinessTools {
         Spec("get_request_status", "Get current request state without consuming its result", listOf("request_id")),
         Spec("cancel_request", "Cancel a pending or scheduled request, or stop between read workflow steps", listOf("request_id")),
         Spec("get_capabilities", "Report current host API readiness; does not read account or chat data"),
+        Spec("get_contact", "Read display name and ID for one approved friend", listOf("conversation_id")),
+        Spec("get_group", "Read display name and ID for one approved group", listOf("conversation_id")),
+        Spec("send_video", "Select and confirm one local video", listOf("conversation_id")),
+        Spec("share_contact", "Share one approved contact card", listOf("conversation_id", "contact_id")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -54,7 +58,7 @@ internal object LocalMcpBusinessTools {
         return args.all { (key, value) ->
             val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@all false
             when (key) {
-                "conversation_id" -> text.matches(Regex("[A-Za-z0-9_@.-]{1,128}"))
+                "conversation_id", "contact_id" -> text.matches(Regex("[A-Za-z0-9_@.-]{1,128}"))
                 "request_id" -> text.matches(Regex("[a-f0-9-]{36}"))
                 "text" -> text.isNotBlank() && text.length <= 1000
                 "keyword" -> text.isNotBlank() && text.length <= 128
@@ -71,6 +75,6 @@ internal object LocalMcpBusinessTools {
                 "delay_seconds" -> text.matches(Regex("[0-9]{1,2}")) && (text.toIntOrNull() ?: 0) in 1..60
                 else -> false
             }
-        } && (name != "list_group_members" || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
+        } && (name !in setOf("list_group_members", "get_group") || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
     }
 }

@@ -39,12 +39,16 @@ internal object LocalMcpBusiness {
                 "send_quote" -> "向指定会话发送一条引用回复"
                 "run_read_workflow" -> "顺序执行以下只读工作流步骤"
                 "schedule_read_workflow" -> "延时一次性执行指定只读工作流"
+                "get_contact" -> "查询指定好友基本信息"
+                "get_group" -> "查询指定群聊基本信息"
+                "send_video" -> "选择并发送一个本地视频"
+                "share_contact" -> "发送指定联系人名片"
                 else -> "未知请求"
             })
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
@@ -54,6 +58,8 @@ internal object LocalMcpBusiness {
     private val executor = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "WeKite-McpBusiness").apply { isDaemon = true }
     }
+    private val readGrant = LocalMcpReadGrant()
+    private var autoApprovedId: String? = null
     private var active = false
     private var current: Request? = null
     private var phase = ""
@@ -65,10 +71,25 @@ internal object LocalMcpBusiness {
         put("status", value)
         if (id != null) put("request_id", id)
     }
-    private fun clear() { scheduled?.cancel(false); scheduled = null; current = null; phase = ""; result = null }
+    private fun clear() { autoApprovedId = null; scheduled?.cancel(false); scheduled = null; current = null; phase = ""; result = null }
     private fun expire() { if (current?.let { now() >= it.expires } == true && phase != "running") clear() }
-    fun activate() = synchronized(lock) { clear(); active = true }
-    fun deactivate() = synchronized(lock) { active = false; clear() }
+    fun activate() = synchronized(lock) { clear(); readGrant.clear(); active = true }
+    fun deactivate() = synchronized(lock) { active = false; readGrant.clear(); clear() }
+    fun hasReadGrant(): Boolean = synchronized(lock) { active && readGrant.active(runCatching { WeApi.selfWxId }.getOrDefault("")) }
+    fun revokeReadGrant() = synchronized(lock) {
+        readGrant.clear()
+        if (autoApprovedId != null && current?.id == autoApprovedId) clear()
+    }
+    fun grantReadAndApprove(id: String) = synchronized(lock) {
+        expire()
+        val req = current ?: return@synchronized
+        if (!active || req.id != id || phase != "pending" || WeApi.selfWxId != req.account) return@synchronized
+        val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
+        if (readGrant.issue(req.account, target, req.name)) {
+            autoApprovedId = id
+            approve(id)
+        }
+    }
     fun pending(): Request? = synchronized(lock) { expire(); current?.takeIf { active && phase == "pending" } }
 
     fun call(name: String, args: JsonObject): JsonObject = synchronized(lock) {
@@ -116,6 +137,11 @@ internal object LocalMcpBusiness {
         val req = Request(UUID.randomUUID().toString(), name, args, account, expiration())
         current = req
         phase = "pending"
+        if (readGrant.consume(account, args["conversation_id"]?.jsonPrimitive?.content.orEmpty(), name)) {
+            autoApprovedId = req.id
+            approve(req.id)
+            return@synchronized state(phase, req.id)
+        }
         state("pending", req.id)
     }
 
@@ -134,7 +160,7 @@ internal object LocalMcpBusiness {
             expire()
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
-            if ((candidate.name == "send_image" || candidate.name == "send_file") != (attachment != null)) return
+            if ((candidate.name in setOf("send_image", "send_file", "send_video")) != (attachment != null)) return
             phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
@@ -211,15 +237,17 @@ internal object LocalMcpBusiness {
             "list_unread" -> LocalMcpQueries.unread()
             "search_messages" -> LocalMcpQueries.search(target, req.args["keyword"]!!.jsonPrimitive.content)
             "poll_new_messages" -> LocalMcpQueries.poll(target, req.args["after_msg_id"]!!.jsonPrimitive.content.let { if (it == "start") null else it.toLong() })
-            "send_image", "send_file" -> buildJsonObject {
+            "send_image", "send_file", "send_video" -> buildJsonObject {
                 check(WeMessageApi.isActive)
-                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name == "send_image")
+                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name == "send_image", req.name == "send_video")
                 var accepted = false
                 try {
                     check(synchronized(lock) { active && current?.id == req.id && now() < req.expires })
                     check(WeApi.selfWxId == req.account)
                     accepted = if (req.name == "send_image") {
                         WeMessageApi.sendImage(target, selected.file.absolutePath)
+                    } else if (req.name == "send_video") {
+                        WeMessageApi.sendVideo(target, selected.file.absolutePath)
                     } else {
                         WeMessageApi.sendFile(target, selected.file.absolutePath, selected.name)
                     }
@@ -296,6 +324,22 @@ internal object LocalMcpBusiness {
                 LocalMcpWorkflow.run(steps, { stillApproved(req) }) { step ->
                     execute(req.copy(name = step, args = buildJsonObject { put("conversation_id", target) }), null)
                 }
+            }
+            "get_contact" -> buildJsonObject {
+                val contact = WeDatabaseApi.getFriend(target) ?: error("contact unavailable")
+                put("id", contact.wxId)
+                put("name", contact.displayName.take(256))
+            }
+            "get_group" -> buildJsonObject {
+                val group = WeDatabaseApi.getGroup(target) ?: error("group unavailable")
+                put("id", group.wxId)
+                put("name", group.displayName.take(256))
+            }
+            "share_contact" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val card = WeDatabaseApi.getFriend(req.args["contact_id"]!!.jsonPrimitive.content) ?: error("contact unavailable")
+                check(stillApproved(req))
+                put("queued", WeMessageApi.sendShareCard(target, card.wxId))
             }
             "send_text" -> buildJsonObject {
                 check(WeMessageApi.isActive)

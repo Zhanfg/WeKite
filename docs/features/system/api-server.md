@@ -38,6 +38,11 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - get_capabilities：认证客户端可查询数据库、会话、消息、标签 API 的粗粒度就绪状态，不读聊天或账号；不是逐方法真机兼容保证。
 当前只支持单任务、进程内一次性延时，无持久化、周期调度、后台自动回复或事件规则引擎。手机确认仍是业务执行入口。
 
+## P1/P3 增量
+新增 get_contact、get_group、send_video、share_contact。视频使用系统文件选择器、10 MiB 上限及 MIME 检查；旧宿主视频 API 不可用时返回未入队。名片仅允许已有好友且逐次确认。
+
+临时只读授权：在待确认请求中选择「临时只读授权」，授权同一账号、会话及单一工具，本次读取后最多再允许 10 次，10 分钟到期。仅支持 get_messages、get_conversation_settings、get_contact_labels、get_contact、get_group；不覆盖搜索、监听、发送、修改或工作流。仅内存存储，每次服务停启清除。业务请求界面可撤销授权；已完成且已被客户端读取的数据不能撤回。当前不提供持久化授权。
+
 ## 真机验收
 
 1. 刷入 CI 生成的 Zygisk ZIP，确认模块原有功能正常。

@@ -42,7 +42,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(29, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(33, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
@@ -124,5 +124,31 @@ class LocalMcpProtocolTest {
     @Test fun jobControlIsNotAnonymous() {
         val result = call("""{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"cancel_request","arguments":{"request_id":"12345678-1234-1234-1234-123456789abc"}}}""")
         assertEquals(-32602, result["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+    }
+    @Test fun grantIsExactBoundedAndRevocable() {
+        var now = 0L
+        val grant = com.github.wekite.features.items.system.servers.LocalMcpReadGrant { now }
+        assertFalse(grant.issue("a", "c", "send_text"))
+        assertTrue(grant.issue("a", "c", "get_messages"))
+        assertFalse(grant.consume("a", "other", "get_messages"))
+        assertFalse(grant.consume("a", "c", "get_contact"))
+        repeat(10) { assertTrue(grant.consume("a", "c", "get_messages")) }
+        assertFalse(grant.consume("a", "c", "get_messages"))
+        assertTrue(grant.issue("a", "c", "get_messages"))
+        now = java.util.concurrent.TimeUnit.MINUTES.toNanos(10)
+        assertFalse(grant.consume("a", "c", "get_messages"))
+        assertTrue(grant.issue("a", "c", "get_messages"))
+        assertFalse(grant.consume("other", "c", "get_messages"))
+        assertFalse(grant.consume("a", "c", "get_messages"))
+        assertTrue(grant.issue("a", "c", "get_messages"))
+        grant.clear()
+        assertFalse(grant.consume("a", "c", "get_messages"))
+    }
+    @Test fun extraToolsRejectInvalidTargetsAndPaths() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertFalse(tools.valid("get_group", buildJsonObject { put("conversation_id", "wxid_test") }))
+        assertTrue(tools.valid("get_group", buildJsonObject { put("conversation_id", "123@chatroom") }))
+        assertFalse(tools.valid("send_video", buildJsonObject { put("conversation_id", "wxid_test"); put("path", "/private") }))
+        assertTrue(tools.valid("share_contact", buildJsonObject { put("conversation_id", "wxid_test"); put("contact_id", "wxid_friend") }))
     }
 }
