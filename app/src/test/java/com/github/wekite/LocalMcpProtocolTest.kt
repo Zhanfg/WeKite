@@ -42,7 +42,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(14, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(25, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
@@ -81,5 +81,33 @@ class LocalMcpProtocolTest {
             assertFalse(com.github.wekite.features.items.system.servers.LocalMcpBusinessTools.valid(
                 "poll_new_messages", buildJsonObject { put("conversation_id", "wxid_test"); put("after_msg_id", cursor) }))
         }
+    }
+    @Test fun workflowRejectsWritesAndDuplicates() {
+        val parser = com.github.wekite.features.items.system.servers.LocalMcpWorkflow
+        assertNull(parser.parse("get_messages,send_text"))
+        assertNull(parser.parse("get_messages,get_messages"))
+        assertEquals(listOf("get_messages", "get_contact_labels"), parser.parse("get_messages,get_contact_labels"))
+    }
+    @Test fun workflowStopsOnFailureAndCancellation() {
+        val engine = com.github.wekite.features.items.system.servers.LocalMcpWorkflow
+        val steps = listOf("get_messages", "get_contact_labels", "get_conversation_settings")
+        var count = 0
+        val failed = engine.run(steps, { true }) {
+            count++
+            if (count == 2) error("failed")
+            JsonPrimitive("ok")
+        }
+        assertEquals(2, count)
+        assertEquals("failed", failed["workflow_status"]!!.jsonPrimitive.content)
+        assertEquals(1, failed["steps"]!!.jsonArray.size)
+        val cancelled = engine.run(steps, { false }) { error("must not run") }
+        assertEquals("cancelled", cancelled["workflow_status"]!!.jsonPrimitive.content)
+    }
+    @Test fun automationArgumentValidation() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("set_pinned", buildJsonObject { put("conversation_id", "wxid_test"); put("enabled", "true") }))
+        assertFalse(tools.valid("set_pinned", buildJsonObject { put("conversation_id", "wxid_test"); put("enabled", "yes") }))
+        assertFalse(tools.valid("share_link", buildJsonObject { put("conversation_id", "wxid_test"); put("url", "file:///private"); put("title", "test") }))
+        assertFalse(tools.valid("run_read_workflow", buildJsonObject { put("conversation_id", "wxid_test"); put("steps", "send_text") }))
     }
 }

@@ -4,6 +4,8 @@ import android.net.Uri
 import com.github.wekite.features.api.core.WeApi
 import com.github.wekite.features.api.core.WeDatabaseApi
 import com.github.wekite.features.api.core.WeMessageApi
+import com.github.wekite.features.api.core.WeConversationApi
+import com.github.wekite.features.api.core.WeContactLabelApi
 import kotlinx.serialization.json.*
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -25,11 +27,25 @@ internal object LocalMcpBusiness {
                 "poll_new_messages" -> "查询指定会话的新入站文本消息（最多 20 条）"
                 "send_image" -> "选择并向指定会话发送一张图片"
                 "send_file" -> "选择并向指定会话发送一个文件"
+                "list_conversations" -> "读取最多 50 个最近会话"
+                "get_conversation_settings" -> "读取指定会话置顶及免打扰状态"
+                "mark_read" -> "将指定会话标记为已读"
+                "set_pinned" -> "修改指定会话置顶状态"
+                "set_dnd" -> "修改指定会话免打扰状态"
+                "list_labels" -> "读取最多 50 个联系人标签"
+                "get_contact_labels" -> "读取指定联系人的标签"
+                "create_label" -> "创建一个联系人标签"
+                "share_link" -> "向指定会话分享一个网页卡片"
+                "send_quote" -> "向指定会话发送一条引用回复"
+                "run_read_workflow" -> "顺序执行以下只读工作流步骤"
                 else -> "未知请求"
             })
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps")) {
+                args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
+            }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
         }
     }
@@ -114,7 +130,12 @@ internal object LocalMcpBusiness {
         }
     }
 
+    private fun stillApproved(req: Request): Boolean =
+        synchronized(lock) { active && current?.id == req.id && now() < req.expires } &&
+            runCatching { WeApi.selfWxId == req.account }.getOrDefault(false)
+
     private fun execute(req: Request, attachment: Uri?): JsonElement {
+        check(stillApproved(req))
         val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
         if (req.name != "get_account") check(WeDatabaseApi.isReady)
         return when (req.name) {
@@ -165,6 +186,75 @@ internal object LocalMcpBusiness {
                     put("queued", accepted)
                 } finally {
                     if (!accepted) selected.file.parentFile?.deleteRecursively()
+                }
+            }
+            "list_conversations" -> WeDatabaseApi.rawQuery(
+                "SELECT username, conversationTime, unReadCount FROM rconversation ORDER BY conversationTime DESC LIMIT 50"
+            ).use { cursor -> buildJsonArray {
+                while (cursor.moveToNext()) addJsonObject {
+                    put("conversation_id", cursor.getString(0).orEmpty())
+                    put("time_ms", cursor.getLong(1))
+                    put("unread_count", cursor.getInt(2))
+                }
+            } }
+            "get_conversation_settings" -> buildJsonObject {
+                check(WeConversationApi.isActive)
+                check(WeConversationApi.getConversationByTalker(target) != null)
+                put("pinned", WeConversationApi.isPinned(target))
+                put("muted", WeConversationApi.isDnd(target))
+            }
+            "mark_read" -> buildJsonObject {
+                check(WeConversationApi.isActive)
+                put("applied", WeConversationApi.markAsRead(target))
+            }
+            "set_pinned", "set_dnd" -> buildJsonObject {
+                check(WeConversationApi.isActive)
+                check(WeConversationApi.getConversationByTalker(target) != null)
+                val enabled = req.args["enabled"]!!.jsonPrimitive.content == "true"
+                if (req.name == "set_pinned") WeConversationApi.setPinned(target, enabled)
+                else WeConversationApi.setDnd(target, enabled)
+                val observed = if (req.name == "set_pinned") WeConversationApi.isPinned(target) else WeConversationApi.isDnd(target)
+                put("requested", enabled)
+                put("observed", observed)
+                put("state_matches", observed == enabled)
+                put("server_confirmed", false)
+            }
+            "list_labels" -> buildJsonArray {
+                check(WeContactLabelApi.isActive)
+                WeContactLabelApi.getAllLabels().take(50).forEach { label -> addJsonObject {
+                    put("id", label.labelId); put("name", label.labelName.take(256))
+                } }
+            }
+            "get_contact_labels" -> buildJsonArray {
+                check(WeContactLabelApi.isActive)
+                WeContactLabelApi.getLabelNamesForContact(target).take(50).forEach { add(JsonPrimitive(it.take(256))) }
+            }
+            "create_label" -> buildJsonObject {
+                check(WeContactLabelApi.isActive)
+                val id = WeContactLabelApi.createLabel(req.args["label_name"]!!.jsonPrimitive.content)
+                put("confirmed", id != null)
+                if (id != null) put("label_id", id)
+            }
+            "share_link" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                put("queued", WeMessageApi.shareWebpage(target, req.args["title"]!!.jsonPrimitive.content,
+                    "", req.args["url"]!!.jsonPrimitive.content, null))
+            }
+            "send_quote" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val id = req.args["message_id"]!!.jsonPrimitive.content.toLong()
+                // Verify both conversation and text type before allowing a quote.
+                val exists = WeDatabaseApi.rawQuery(
+                    "SELECT 1 FROM message WHERE msgId = ? AND talker = ? AND type = 1 LIMIT 1",
+                    arrayOf<Any>(id, target)
+                ).use { it.moveToFirst() }
+                check(exists && stillApproved(req))
+                put("queued", WeMessageApi.sendQuoteMsgByMsgId(target, id, req.args["text"]!!.jsonPrimitive.content))
+            }
+            "run_read_workflow" -> {
+                val steps = LocalMcpWorkflow.parse(req.args["steps"]!!.jsonPrimitive.content) ?: error("invalid steps")
+                LocalMcpWorkflow.run(steps, { stillApproved(req) }) { step ->
+                    execute(req.copy(name = step, args = buildJsonObject { put("conversation_id", target) }), null)
                 }
             }
             "send_text" -> buildJsonObject {

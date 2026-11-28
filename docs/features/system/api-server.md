@@ -26,6 +26,11 @@
 - poll_new_messages(conversation_id, after_msg_id)：按本地消息 ID 游标轮询新入站文本。初次传字符串 start 建立基线（之后使用返回的数字字符串游标）；返回 next_cursor、events 和 has_more（有事件批次时）。每次轮询须确认，无后台推送；仅当消息 ID 递增时可靠。
 - send_image(conversation_id)、send_file(conversation_id)：手机系统文件选择器选择一个文件，再确认发送。禁止客户端提供路径或 URI，最大 10 MiB，图片仅接受可解码图片。发送 API 异步提交，临时文件在宿主私有缓存中保留，下一次发送清理超过 24 小时的文件，最多同时保留 5 个；系统也可能清除缓存。queued 不代表送达。
 
+## WAE P1 / P2 初始增量
+新增 list_conversations、get_conversation_settings、mark_read、set_pinned、set_dnd、list_labels、get_contact_labels、create_label、share_link、send_quote、run_read_workflow。全部继续使用现有令牌及逐次手机确认。置顶和免打扰返回本地观测值，不宣称服务端确认；标签创建仅在返回 ID 时确认。网页卡片仅接受 HTTPS URL，不主动访问网页。引用回复验证原消息属于指定会话且为文本。
+
+run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个不重复的只读步骤：get_messages、get_conversation_settings、get_contact_labels）。一次明确确认后顺序执行，失败或取消停止并返回已完成步骤。仅内存执行，无自动重试、写操作、定时任务或后台订阅。后续阶段再设计授权范围、任务队列、持久化和调度。此阶段不是完整 WAE。
+
 ## 真机验收
 
 1. 刷入 CI 生成的 Zygisk ZIP，确认模块原有功能正常。

@@ -16,6 +16,17 @@ internal object LocalMcpBusinessTools {
         Spec("poll_new_messages", "Poll one approved conversation for incoming text after a cursor; start initializes cursor without reading history", listOf("conversation_id", "after_msg_id")),
         Spec("send_image", "Request user selection and confirmation of one local image", listOf("conversation_id")),
         Spec("send_file", "Request user selection and confirmation of one local file", listOf("conversation_id")),
+        Spec("list_conversations", "List up to 50 recent conversations after approval"),
+        Spec("get_conversation_settings", "Read pinned and mute state for one conversation", listOf("conversation_id")),
+        Spec("mark_read", "Mark one approved conversation as read", listOf("conversation_id")),
+        Spec("set_pinned", "Set pin state of one approved conversation", listOf("conversation_id", "enabled")),
+        Spec("set_dnd", "Set mute state of one approved conversation", listOf("conversation_id", "enabled")),
+        Spec("list_labels", "List up to 50 contact labels after approval"),
+        Spec("get_contact_labels", "Read labels for one approved contact", listOf("conversation_id")),
+        Spec("create_label", "Create one approved contact label", listOf("label_name")),
+        Spec("share_link", "Share one approved HTTPS webpage card", listOf("conversation_id", "url", "title")),
+        Spec("send_quote", "Reply to one text message in the approved conversation", listOf("conversation_id", "message_id", "text")),
+        Spec("run_read_workflow", "Run 1-3 distinct read steps on one approved conversation; steps is comma-separated get_messages,get_conversation_settings,get_contact_labels", listOf("conversation_id", "steps")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -44,6 +55,15 @@ internal object LocalMcpBusinessTools {
                 "text" -> text.isNotBlank() && text.length <= 1000
                 "keyword" -> text.isNotBlank() && text.length <= 128
                 "after_msg_id" -> text == "start" || (text.matches(Regex("[0-9]{1,19}")) && (text.toLongOrNull() ?: -1L) >= 0L)
+                "enabled" -> text == "true" || text == "false"
+                "label_name" -> text.isNotBlank() && text.length <= 32 && text.none { it.isISOControl() }
+                "title" -> text.isNotBlank() && text.length <= 128 && text.none { it.isISOControl() }
+                "message_id" -> (text.toLongOrNull() ?: 0L) > 0 && text.matches(Regex("[0-9]{1,19}"))
+                "url" -> text.length <= 2048 && runCatching {
+                    val uri = java.net.URI(text)
+                    uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null
+                }.getOrDefault(false)
+                "steps" -> LocalMcpWorkflow.parse(text) != null
                 else -> false
             }
         } && (name != "list_group_members" || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
