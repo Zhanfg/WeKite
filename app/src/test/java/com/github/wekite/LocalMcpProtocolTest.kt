@@ -178,6 +178,7 @@ class LocalMcpProtocolTest {
         assertTrue(schemas.getValue("voice_library_list")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
         assertFalse(schemas.getValue("voice_library_import")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
         assertFalse(schemas.getValue("voice_library_delete")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+        assertFalse(schemas.getValue("voice_library_send")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
     }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
