@@ -33,7 +33,7 @@ internal object LocalMcpVoiceLibrary {
         return canonical
     }
 
-    fun import(source: File, originalName: String): Imported {
+    fun importPack(source: File, originalName: String): Imported {
         require(source.isFile && source.length() in 1..MAX_SOURCE_BYTES) { "invalid voice source" }
         val directory = root() ?: error("voice library unavailable")
         val current = list()
