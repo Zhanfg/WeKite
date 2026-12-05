@@ -112,3 +112,13 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - voice_codec_capabilities 返回设备可用音频解码 MIME、AMR-NB 编码器状态和输出参数；不读取聊天内容。
 - 新增 PCM 重采样单元测试（8/16/44.1/48 kHz）、输出字节序、时长上限和工具只读注解测试。工具总数 51。
 - Android MediaCodec 在设备间的实际支持仍需真机验证；本实现没有集成 FunBox/Wtonec 私有 APK、二进制或资源。FunBox 的 Xposed-Modules-Repo 仓库目前仅含 README，未发现可直接复用的语音源码。
+
+
+### Core 2.0 第七批：微信语音包库
+
+- voice_library_import：手机选择音频，预览后确认导入；已是有效 AMR-NB 则直接保存，其他格式按设备能力转码。语音包 ID 使用 UUID，MCP 不接收文件路径。
+- voice_library_list：列出最多 100 条语音包的 ID、名称、时长和大小。
+- voice_library_send：按语音包 ID 向指定微信会话发送，继续调用 WeMessageApi.sendVoice；queued 不代表对方已收到。
+- voice_library_delete：按 UUID 删除一条本地语音包。导入、发送和删除均需要手机逐次确认。
+- 文件保存在微信应用私有目录 files/wekite/voice-packs，不对外暴露绝对路径；总容量限制 100 MiB、最多 100 条、单次导入源文件 10 MiB。没有云同步或自动上传。
+- 工具总数 55。此语音库参考 FunBox 的本地语音包使用场景，但没有移植 FunBox 的二进制或闭源资源；公开的 have.fun GitHub 仓库目前只有项目 README，未发现可复用的语音源码。
