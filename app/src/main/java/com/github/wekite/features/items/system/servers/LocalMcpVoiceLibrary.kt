@@ -76,7 +76,7 @@ internal object LocalMcpVoiceLibrary {
         val directory = root(create = false) ?: return emptyList()
         return directory.listFiles().orEmpty()
             .asSequence()
-            .filter { it.isFile && it.name.endsWith(".amr") }
+            .filter { it.isFile && it.name.endsWith(".amr") && runCatching { it.canonicalFile.parentFile == directory.canonicalFile }.getOrDefault(false) }
             .mapNotNull { file ->
                 val id = file.name.substringBefore("__")
                 if (!isValidId(id)) return@mapNotNull null
