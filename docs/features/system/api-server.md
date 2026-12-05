@@ -85,3 +85,12 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - search_contacts(keyword)、search_groups(keyword)：在本地好友或群聊列表按显示名称或 ID 匹配，最多返回 50 条；不进行外部搜索。
 - list_contacts_by_label(label_name)：指定已有标签，返回最多 50 位现有好友 ID。
 - 工具总数 45（2 个诊断、43 个业务及任务控制）；保持原 Zygisk-only 加载方式。没有引入通用 Android 控制器或新的外部项目源码。朋友圈、收藏、视频号、小程序和通话仍需核实宿主 API，不注册无实际实现的占位工具。
+
+
+### Core 2.0 第四批：语音与消息操作
+
+- send_voice(conversation_id)：通过手机系统文件选择器选择 AMR-NB 音频，再逐次确认。验证 AMR 文件头与 Android 读取的时长（1–60000 ms）；不接受调用方文件路径、指定时长或任意音频格式。复用 WeMessageApi.sendVoice。宿主返回值并非送达证明，delivery_confirmed 固定为 false；失败后不由 MCP 自动重试。
+- forward_text_copy(conversation_id, source_conversation_id, message_id, text)：用户确认源、目标、消息 ID 和完整文本后，在源会话中核对指定原消息的完整文本，只在完全一致时发送一条新文本消息。不是微信原生转发，不支持合并转发或媒体转发。
+- share_video_link(conversation_id, title, url)：逐次确认后分享 HTTPS 视频链接卡片，不主动下载视频。
+- get_message_info(conversation_id, message_id)：按指定会话和消息 ID 查询类型、时间及收发方向，不返回媒体文件。
+- 共 49 个工具。语音文件解析、原生宿主发送和真机适配尚未验证；收藏、朋友圈及完整群管理仍需可靠宿主实现。
