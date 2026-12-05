@@ -6,6 +6,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  test_stdio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test local MCP stdio adapter
+        run: python3 -m unittest discover -s tools -p 'test_wekite_mcp_stdio.py' -v
+
   build:
     runs-on: ubuntu-latest
     steps:
