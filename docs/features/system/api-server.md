@@ -76,3 +76,12 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - 业务工具添加 MCP annotations，区分读取、任务控制和可能产生副作用的操作。注解仅用于客户端提示，不能代替服务端校验或用户授权。
 - Stdio 桥接独立 CI：`python3 -m unittest discover -s tools -p 'test_wekite_mcp_stdio.py' -v`，覆盖普通请求、无响应通知、错误响应 ID、重定向拒绝、无令牌和请求长度限制。使用本地模拟服务器与测试凭据，不读取真机账号。
 - 当前共 40 个工具（2 个诊断与 38 个业务及任务控制工具）。界面自动化尚未接入。
+
+
+### Core 2.0 第三批：微信业务扩展
+
+- send_sticker(conversation_id)：手机文件选择器选择图片并确认发送，复用 WeMessageApi.sendSticker；部分格式可能由宿主实现转为普通图片。保留既有 10 MiB、图片尺寸限制及临时文件清理策略。禁止客户端提供文件路径。
+- share_music(conversation_id, title, url, music_data_url)：逐次确认后分享音乐卡片，两条 URL 均为 HTTPS 且不得包含用户凭据；模块不主动下载媒体，queued 仅表示宿主接口接受。
+- search_contacts(keyword)、search_groups(keyword)：在本地好友或群聊列表按显示名称或 ID 匹配，最多返回 50 条；不进行外部搜索。
+- list_contacts_by_label(label_name)：指定已有标签，返回最多 50 位现有好友 ID。
+- 工具总数 45（2 个诊断、43 个业务及任务控制）；保持原 Zygisk-only 加载方式。没有引入通用 Android 控制器或新的外部项目源码。朋友圈、收藏、视频号、小程序和通话仍需核实宿主 API，不注册无实际实现的占位工具。
