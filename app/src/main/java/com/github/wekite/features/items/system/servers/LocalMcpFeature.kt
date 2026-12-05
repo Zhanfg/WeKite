@@ -131,7 +131,7 @@ object LocalMcpFeature : ClickableFeature() {
             }
             if (LocalMcpBusiness.pending()?.id != request.id ||
                 !context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@setOnClickListener
-            val pack = request.args["voice_id"]?.jsonPrimitive?.content?.let(LocalMcpVoiceLibrary::find)
+            val pack = request.args["voice_id"]?.jsonPrimitive?.content?.let { LocalMcpVoiceLibrary.find(it) }
             if (pack == null || !pack.file.isFile) {
                 android.widget.Toast.makeText(context, "语音包不存在", android.widget.Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
