@@ -39,6 +39,9 @@ internal object LocalMcpBusinessTools {
         Spec("hide_conversation", "Hide one approved conversation without deleting messages", listOf("conversation_id")),
         Spec("revoke_message", "Request revocation of one outgoing message in the approved conversation", listOf("conversation_id", "message_id")),
         Spec("send_pat", "Send one approved pat to a member of the specified conversation", listOf("conversation_id", "contact_id")),
+        Spec("get_group_member", "Read one approved group member's display name", listOf("conversation_id", "contact_id")),
+        Spec("add_contact_label", "Add one existing label to an approved friend, preserving other labels", listOf("conversation_id", "label_name")),
+        Spec("remove_contact_label", "Remove one existing label from an approved friend, preserving other labels", listOf("conversation_id", "label_name")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -46,6 +49,15 @@ internal object LocalMcpBusinessTools {
         buildJsonObject {
             put("name", spec.name)
             put("description", spec.description)
+            val writes = setOf("send_text", "send_image", "send_file", "send_video", "share_contact",
+                "share_link", "send_quote", "send_pat", "mark_read", "set_pinned", "set_dnd",
+                "create_label", "hide_conversation", "revoke_message", "add_contact_label", "remove_contact_label")
+            val controls = setOf("run_read_workflow", "schedule_read_workflow", "cancel_request", "request_result")
+            putJsonObject("annotations") {
+                put("readOnlyHint", spec.name !in writes && spec.name !in controls)
+                put("destructiveHint", spec.name in writes || spec.name == "cancel_request")
+                put("openWorldHint", spec.name in writes)
+            }
             putJsonObject("inputSchema") {
                 put("type", "object")
                 putJsonObject("properties") {
@@ -79,6 +91,6 @@ internal object LocalMcpBusinessTools {
                 "delay_seconds" -> text.matches(Regex("[0-9]{1,2}")) && (text.toIntOrNull() ?: 0) in 1..60
                 else -> false
             }
-        } && (name !in setOf("list_group_members", "get_group") || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
+        } && (name !in setOf("list_group_members", "get_group", "get_group_member") || args["conversation_id"]!!.jsonPrimitive.content.endsWith("@chatroom"))
     }
 }
