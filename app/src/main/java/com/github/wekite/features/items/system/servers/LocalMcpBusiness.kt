@@ -48,6 +48,7 @@ internal object LocalMcpBusiness {
                 "voice_info" -> "选择本地音频并读取格式、时长及转码兼容性"
                 "voice_library_list" -> "读取本机语音包库（最多 100 条）"
                 "voice_library_import" -> "选择并导入本地语音，必要时转换为微信语音格式"
+                "voice_library_rename" -> "重命名本机语音包（保留 ID）"
                 "voice_library_delete" -> "删除本机语音包库中的一条语音"
                 "voice_library_send" -> "向指定微信会话发送本机语音包库中的语音"
                 "voice_codec_capabilities" -> "查询本机音频解码器和 AMR-NB 编码器能力"
@@ -73,6 +74,7 @@ internal object LocalMcpBusiness {
             for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
+            args["voice_name"]?.let { appendLine("新名称：${it.jsonPrimitive.content}") }
             args["voice_id"]?.let {
                 val id = it.jsonPrimitive.content
                 appendLine("语音包：${LocalMcpVoiceLibrary.find(id)?.name ?: "未找到"}")
@@ -231,7 +233,7 @@ internal object LocalMcpBusiness {
     private fun execute(req: Request, attachment: Uri?): JsonElement {
         check(stillApproved(req))
         val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
-        if (req.name !in setOf("get_account", "voice_info", "voice_codec_capabilities", "voice_library_list", "voice_library_import", "voice_library_delete")) check(WeDatabaseApi.isReady)
+        if (req.name !in setOf("get_account", "voice_info", "voice_codec_capabilities", "voice_library_list", "voice_library_import", "voice_library_delete", "voice_library_rename")) check(WeDatabaseApi.isReady)
         return when (req.name) {
             "get_account" -> buildJsonObject { put("account_id", req.account) }
             "list_contacts" -> buildJsonArray {
@@ -277,18 +279,28 @@ internal object LocalMcpBusiness {
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), false)
                 try {
                     check(stillApproved(req))
-                    val imported = LocalMcpVoiceLibrary.importPack(selected.file, selected.name)
+                    val imported = LocalMcpVoiceLibrary.importPack(selected.file, selected.name) { stillApproved(req) }
                     buildJsonObject {
                         put("voice_id", imported.pack.id)
                         put("name", imported.pack.name)
                         put("duration_ms", imported.pack.durationMs)
                         put("size_bytes", imported.pack.bytes)
                         put("transcoded", imported.transcoded)
+                        put("duplicate", imported.duplicate)
                         put("source_mime_type", imported.sourceMime)
                     }
                 } finally {
                     selected.file.parentFile?.deleteRecursively()
                 }
+            }
+            "voice_library_rename" -> buildJsonObject {
+                check(stillApproved(req))
+                val pack = LocalMcpVoiceLibrary.rename(
+                    req.args.getValue("voice_id").jsonPrimitive.content,
+                    req.args.getValue("voice_name").jsonPrimitive.content
+                ) ?: error("voice pack rename failed")
+                put("voice_id", pack.id)
+                put("name", pack.name)
             }
             "voice_library_delete" -> buildJsonObject {
                 check(stillApproved(req))
@@ -342,7 +354,7 @@ internal object LocalMcpBusiness {
                             duration = directDuration
                             put("transcoded", false)
                         } else {
-                            val destination = java.io.File(selected.file.parentFile, "voice-converted.amr")
+                            val destination = java.io.File.createTempFile("voice-converted-", ".amr", selected.file.parentFile)
                             val conversion = LocalMcpAudioTranscoder.convertToAmrNb(selected.file, destination)
                             convertedFile = destination
                             voiceFile = destination
