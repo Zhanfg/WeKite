@@ -46,6 +46,10 @@ internal object LocalMcpBusiness {
                 "share_music" -> "向指定会话分享一张音乐卡片"
                 "send_voice" -> "选择本地音频，必要时转码为 AMR-NB 后发送"
                 "voice_info" -> "选择本地音频并读取格式、时长及转码兼容性"
+                "voice_library_list" -> "读取本机语音包库（最多 100 条）"
+                "voice_library_import" -> "选择并导入本地语音，必要时转换为微信语音格式"
+                "voice_library_delete" -> "删除本机语音包库中的一条语音"
+                "voice_library_send" -> "向指定微信会话发送本机语音包库中的语音"
                 "voice_codec_capabilities" -> "查询本机音频解码器和 AMR-NB 编码器能力"
                 "forward_text_copy" -> "核对原会话消息后，以新文本消息发送至指定会话（非原生转发）"
                 "share_video_link" -> "向指定会话分享一个视频链接卡片"
@@ -66,7 +70,7 @@ internal object LocalMcpBusiness {
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id", "voice_id")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
@@ -178,7 +182,7 @@ internal object LocalMcpBusiness {
             expire()
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
-            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) != (attachment != null)) return
+            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import")) != (attachment != null)) return
             phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
@@ -222,7 +226,7 @@ internal object LocalMcpBusiness {
     private fun execute(req: Request, attachment: Uri?): JsonElement {
         check(stillApproved(req))
         val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
-        if (req.name !in setOf("get_account", "voice_info", "voice_codec_capabilities")) check(WeDatabaseApi.isReady)
+        if (req.name !in setOf("get_account", "voice_info", "voice_codec_capabilities", "voice_library_list", "voice_library_import", "voice_library_delete")) check(WeDatabaseApi.isReady)
         return when (req.name) {
             "get_account" -> buildJsonObject { put("account_id", req.account) }
             "list_contacts" -> buildJsonArray {
@@ -256,6 +260,46 @@ internal object LocalMcpBusiness {
             "list_unread" -> LocalMcpQueries.unread()
             "search_messages" -> LocalMcpQueries.search(target, req.args["keyword"]!!.jsonPrimitive.content)
             "poll_new_messages" -> LocalMcpQueries.poll(target, req.args["after_msg_id"]!!.jsonPrimitive.content.let { if (it == "start") null else it.toLong() })
+            "voice_library_list" -> buildJsonArray {
+                LocalMcpVoiceLibrary.list().forEach { pack -> addJsonObject {
+                    put("voice_id", pack.id)
+                    put("name", pack.name)
+                    put("duration_ms", pack.durationMs)
+                    put("size_bytes", pack.bytes)
+                } }
+            }
+            "voice_library_import" -> {
+                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), false)
+                try {
+                    check(stillApproved(req))
+                    val imported = LocalMcpVoiceLibrary.import(selected.file, selected.name)
+                    buildJsonObject {
+                        put("voice_id", imported.pack.id)
+                        put("name", imported.pack.name)
+                        put("duration_ms", imported.pack.durationMs)
+                        put("size_bytes", imported.pack.bytes)
+                        put("transcoded", imported.transcoded)
+                        put("source_mime_type", imported.sourceMime)
+                    }
+                } finally {
+                    selected.file.parentFile?.deleteRecursively()
+                }
+            }
+            "voice_library_delete" -> buildJsonObject {
+                check(stillApproved(req))
+                put("deleted", LocalMcpVoiceLibrary.delete(req.args.getValue("voice_id").jsonPrimitive.content))
+            }
+            "voice_library_send" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val pack = LocalMcpVoiceLibrary.find(req.args.getValue("voice_id").jsonPrimitive.content)
+                    ?: error("voice pack not found")
+                check(stillApproved(req))
+                val duration = pack.file.inputStream().buffered().use(LocalMcpAmr::durationMs)
+                val queued = WeMessageApi.sendVoice(target, pack.file.absolutePath, duration)
+                put("queued", queued)
+                put("duration_ms", duration)
+                put("delivery_confirmed", false)
+            }
             "voice_info" -> {
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), false)
                 try {
