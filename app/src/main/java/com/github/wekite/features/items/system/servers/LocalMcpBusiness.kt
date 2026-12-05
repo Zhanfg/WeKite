@@ -43,6 +43,10 @@ internal object LocalMcpBusiness {
                 "get_group" -> "查询指定群聊基本信息"
                 "send_video" -> "选择并发送一个本地视频"
                 "share_contact" -> "发送指定联系人名片"
+                "list_official_accounts" -> "读取最多 50 个公众号的 ID 和名称"
+                "hide_conversation" -> "隐藏指定会话（不删除消息）"
+                "revoke_message" -> "撤回指定会话中自己发送的一条消息"
+                "send_pat" -> "向指定会话中的指定联系人发送拍一拍"
                 else -> "未知请求"
             })
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
@@ -341,6 +345,38 @@ internal object LocalMcpBusiness {
                 val card = WeDatabaseApi.getFriend(req.args["contact_id"]!!.jsonPrimitive.content) ?: error("contact unavailable")
                 check(stillApproved(req))
                 put("queued", WeMessageApi.sendShareCard(target, card.wxId))
+            }
+            "list_official_accounts" -> buildJsonArray {
+                WeDatabaseApi.getOfficialAccounts().take(50).forEach { item -> addJsonObject {
+                    put("id", item.wxId); put("name", item.displayName.take(256))
+                } }
+            }
+            "hide_conversation" -> buildJsonObject {
+                check(WeConversationApi.isActive && stillApproved(req))
+                check(WeConversationApi.getConversationByTalker(target) != null)
+                put("applied", WeConversationApi.hideConversation(target))
+            }
+            "revoke_message" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val id = req.args.getValue("message_id").jsonPrimitive.content.toLong()
+                val own = WeDatabaseApi.rawQuery(
+                    "SELECT 1 FROM message WHERE msgId = ? AND talker = ? AND isSend = 1 LIMIT 1",
+                    arrayOf<Any>(id, target)
+                ).use { it.moveToFirst() }
+                check(own && stillApproved(req))
+                put("accepted", WeMessageApi.revokeMsgByMsgId(id))
+                put("server_confirmed", false)
+            }
+            "send_pat" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val person = req.args.getValue("contact_id").jsonPrimitive.content
+                if (target.endsWith("@chatroom")) {
+                    check(WeDatabaseApi.getChatroomSyncState(target)?.memberIds?.contains(person) == true)
+                } else {
+                    check(person == target && WeDatabaseApi.getFriend(person) != null)
+                }
+                check(stillApproved(req))
+                put("queued", WeMessageApi.sendPat(target, person))
             }
             "send_text" -> buildJsonObject {
                 check(WeMessageApi.isActive)
