@@ -272,7 +272,7 @@ internal object LocalMcpBusiness {
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), false)
                 try {
                     check(stillApproved(req))
-                    val imported = LocalMcpVoiceLibrary.import(selected.file, selected.name)
+                    val imported = LocalMcpVoiceLibrary.importPack(selected.file, selected.name)
                     buildJsonObject {
                         put("voice_id", imported.pack.id)
                         put("name", imported.pack.name)
