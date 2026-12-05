@@ -45,6 +45,7 @@ internal object LocalMcpBusiness {
                 "send_sticker" -> "选择并向指定会话发送一个本地表情包（可能以图片发送）"
                 "share_music" -> "向指定会话分享一张音乐卡片"
                 "send_voice" -> "选择一个不超过 60 秒的 AMR-NB 文件并发送语音"
+                "voice_info" -> "选择本地音频并仅返回格式、大小、时长及语音发送兼容性"
                 "forward_text_copy" -> "核对原会话消息后，以新文本消息发送至指定会话（非原生转发）"
                 "share_video_link" -> "向指定会话分享一个视频链接卡片"
                 "get_message_info" -> "读取指定会话内一条消息的基本元数据"
@@ -176,7 +177,7 @@ internal object LocalMcpBusiness {
             expire()
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
-            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice")) != (attachment != null)) return
+            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) != (attachment != null)) return
             phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
@@ -220,7 +221,7 @@ internal object LocalMcpBusiness {
     private fun execute(req: Request, attachment: Uri?): JsonElement {
         check(stillApproved(req))
         val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
-        if (req.name != "get_account") check(WeDatabaseApi.isReady)
+        if (req.name !in setOf("get_account", "voice_info")) check(WeDatabaseApi.isReady)
         return when (req.name) {
             "get_account" -> buildJsonObject { put("account_id", req.account) }
             "list_contacts" -> buildJsonArray {
@@ -254,6 +255,15 @@ internal object LocalMcpBusiness {
             "list_unread" -> LocalMcpQueries.unread()
             "search_messages" -> LocalMcpQueries.search(target, req.args["keyword"]!!.jsonPrimitive.content)
             "poll_new_messages" -> LocalMcpQueries.poll(target, req.args["after_msg_id"]!!.jsonPrimitive.content.let { if (it == "start") null else it.toLong() })
+            "voice_info" -> {
+                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), false)
+                try {
+                    check(stillApproved(req))
+                    LocalMcpAttachment.audioInfo(selected.file)
+                } finally {
+                    selected.file.parentFile?.deleteRecursively()
+                }
+            }
             "send_image", "send_file", "send_video", "send_sticker", "send_voice" -> buildJsonObject {
                 check(WeMessageApi.isActive)
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name in setOf("send_image", "send_sticker"), req.name == "send_video")
