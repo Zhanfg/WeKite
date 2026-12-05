@@ -42,6 +42,11 @@ internal object LocalMcpBusinessTools {
         Spec("get_group_member", "Read one approved group member's display name", listOf("conversation_id", "contact_id")),
         Spec("add_contact_label", "Add one existing label to an approved friend, preserving other labels", listOf("conversation_id", "label_name")),
         Spec("remove_contact_label", "Remove one existing label from an approved friend, preserving other labels", listOf("conversation_id", "label_name")),
+        Spec("send_sticker", "Select and approve one local sticker; may fall back to image", listOf("conversation_id")),
+        Spec("share_music", "Share one approved music card with HTTPS webpage and media URLs", listOf("conversation_id", "title", "url", "music_data_url")),
+        Spec("search_contacts", "Find up to 50 approved friend matches by name or ID", listOf("keyword")),
+        Spec("search_groups", "Find up to 50 approved group matches by name or ID", listOf("keyword")),
+        Spec("list_contacts_by_label", "List up to 50 approved friend IDs under an existing label", listOf("label_name")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -49,7 +54,7 @@ internal object LocalMcpBusinessTools {
         buildJsonObject {
             put("name", spec.name)
             put("description", spec.description)
-            val writes = setOf("send_text", "send_image", "send_file", "send_video", "share_contact",
+            val writes = setOf("send_sticker", "share_music", "send_text", "send_image", "send_file", "send_video", "share_contact",
                 "share_link", "send_quote", "send_pat", "mark_read", "set_pinned", "set_dnd",
                 "create_label", "hide_conversation", "revoke_message", "add_contact_label", "remove_contact_label")
             val controls = setOf("run_read_workflow", "schedule_read_workflow", "cancel_request", "request_result")
@@ -83,7 +88,7 @@ internal object LocalMcpBusinessTools {
                 "label_name" -> text.isNotBlank() && text.length <= 32 && text.none { it.isISOControl() }
                 "title" -> text.isNotBlank() && text.length <= 128 && text.none { it.isISOControl() }
                 "message_id" -> (text.toLongOrNull() ?: 0L) > 0 && text.matches(Regex("[0-9]{1,19}"))
-                "url" -> text.length <= 2048 && runCatching {
+                "url", "music_data_url" -> text.length <= 2048 && runCatching {
                     val uri = java.net.URI(text)
                     uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null
                 }.getOrDefault(false)
