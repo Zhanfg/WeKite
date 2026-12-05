@@ -122,3 +122,5 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - voice_library_delete：按 UUID 删除一条本地语音包。导入、发送和删除均需要手机逐次确认。
 - 文件保存在微信应用私有目录 files/wekite/voice-packs，不对外暴露绝对路径；总容量限制 100 MiB、最多 100 条、单次导入源文件 10 MiB。没有云同步或自动上传。
 - 工具总数 55。此语音库参考 FunBox 的本地语音包使用场景，但没有移植 FunBox 的二进制或闭源资源；公开的 have.fun GitHub 仓库目前只有项目 README，未发现可复用的语音源码。
+
+- 语音包发送确认界面可在发送前试听已保存的语音；试听只在用户点击后启动，确认框关闭或应用进入后台时释放播放器。语音包名称会显示在确认摘要中，避免只凭 UUID 操作。
