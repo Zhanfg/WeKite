@@ -47,6 +47,9 @@ internal object LocalMcpBusiness {
                 "hide_conversation" -> "隐藏指定会话（不删除消息）"
                 "revoke_message" -> "撤回指定会话中自己发送的一条消息"
                 "send_pat" -> "向指定会话中的指定联系人发送拍一拍"
+                "get_group_member" -> "读取指定群聊中一位成员的显示名称"
+                "add_contact_label" -> "为指定好友增加一个已有标签"
+                "remove_contact_label" -> "移除指定好友的一个已有标签"
                 else -> "未知请求"
             })
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
@@ -377,6 +380,26 @@ internal object LocalMcpBusiness {
                 }
                 check(stillApproved(req))
                 put("queued", WeMessageApi.sendPat(target, person))
+            }
+            "get_group_member" -> buildJsonObject {
+                val member = req.args.getValue("contact_id").jsonPrimitive.content
+                check(WeDatabaseApi.getChatroomSyncState(target)?.memberIds?.contains(member) == true)
+                put("id", member)
+                put("name", WeDatabaseApi.getGroupMemberDisplayName(target, member).take(256))
+            }
+            "add_contact_label", "remove_contact_label" -> buildJsonObject {
+                check(WeContactLabelApi.isActive)
+                check(WeDatabaseApi.getFriend(target) != null)
+                val label = req.args.getValue("label_name").jsonPrimitive.content
+                check(WeContactLabelApi.getAllLabels().any { it.labelName == label })
+                val before = WeContactLabelApi.getLabelNamesForContact(target)
+                val desired = if (req.name == "add_contact_label") (before + label).distinct()
+                    else before.filterNot { it == label }
+                check(stillApproved(req))
+                if (before.toSet() != desired.toSet()) WeContactLabelApi.modifyLabel(target, desired)
+                val observed = WeContactLabelApi.getLabelNamesForContact(target)
+                put("state_matches", observed.toSet() == desired.toSet())
+                put("server_confirmed", false)
             }
             "send_text" -> buildJsonObject {
                 check(WeMessageApi.isActive)
