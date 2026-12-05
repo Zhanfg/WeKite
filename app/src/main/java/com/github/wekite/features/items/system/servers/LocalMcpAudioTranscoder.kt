@@ -126,13 +126,15 @@ internal object LocalMcpAudioTranscoder {
         val encoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING))
             format.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
         val converter = PcmBlockConverter(sampleRate, channels, encoding, resampler)
-        val buffer = ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN)
         while (true) {
             checkNotTimedOut(startedAt)
-            buffer.clear()
-            val size = extractor.readSampleData(buffer, 0)
-            if (size < 0) break
+            val sampleSize = extractor.sampleSize
+            if (sampleSize < 0L) break
+            require(sampleSize in 1L..(1024L * 1024L)) { "raw PCM sample is outside safe bounds" }
             check(extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0) { "encrypted audio is unsupported" }
+            val buffer = ByteBuffer.allocate(sampleSize.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+            val size = extractor.readSampleData(buffer, 0)
+            check(size == sampleSize.toInt()) { "incomplete raw PCM sample" }
             buffer.position(0)
             buffer.limit(size)
             converter.consume(buffer)
@@ -158,12 +160,15 @@ internal object LocalMcpAudioTranscoder {
                 if (inputIndex >= 0) {
                     val input = decoder.getInputBuffer(inputIndex) ?: error("decoder input buffer unavailable")
                     input.clear()
-                    val sampleSize = extractor.readSampleData(input, 0)
-                    if (sampleSize < 0) {
+                    val expectedSize = extractor.sampleSize
+                    if (expectedSize < 0L) {
                         decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputEos = true
                     } else {
+                        require(expectedSize in 1L..input.remaining().toLong()) { "compressed audio sample exceeds decoder input buffer" }
                         check(extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0) { "encrypted audio is unsupported" }
+                        val sampleSize = extractor.readSampleData(input, 0)
+                        check(sampleSize == expectedSize.toInt()) { "incomplete compressed audio sample" }
                         val partial = extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0
                         val flags = if (partial) MediaCodec.BUFFER_FLAG_PARTIAL_FRAME else 0
                         decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime.coerceAtLeast(0L), flags)
