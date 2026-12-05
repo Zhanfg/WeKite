@@ -22,19 +22,26 @@ internal object LocalMcpAttachment {
             .ifBlank { "attachment" }
     }
 
-    /** Only AMR-NB files that Android can parse, within WeChat's 60-second voice limit. */
-    fun voiceDurationMs(file: File): Int {
-        val header = ByteArray(6)
-        java.io.DataInputStream(file.inputStream()).use { it.readFully(header) }
-        require(header.contentEquals("#!AMR\n".toByteArray(Charsets.US_ASCII)))
+    /** Validate actual storage frames, not just the extension or container metadata. */
+    fun voiceDurationMs(file: File): Int = file.inputStream().buffered().use(LocalMcpAmr::durationMs)
+
+    /** Inspect only the user-selected local file. No file path or audio content is returned. */
+    fun audioInfo(file: File): kotlinx.serialization.json.JsonObject {
         val retriever = android.media.MediaMetadataRetriever()
         try {
             retriever.setDataSource(file.absolutePath)
-            val duration = retriever.extractMetadata(
-                android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
-            )?.toIntOrNull() ?: error("unknown voice duration")
-            require(duration in 1..60_000)
-            return duration
+            check(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+            val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: error("unknown audio duration")
+            val mime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+            val amrDuration = runCatching { voiceDurationMs(file) }.getOrNull()
+            return kotlinx.serialization.json.buildJsonObject {
+                put("duration_ms", kotlinx.serialization.json.JsonPrimitive(duration))
+                put("mime_type", kotlinx.serialization.json.JsonPrimitive(mime))
+                put("size_bytes", kotlinx.serialization.json.JsonPrimitive(file.length()))
+                put("amr_nb_send_eligible", kotlinx.serialization.json.JsonPrimitive(amrDuration != null))
+                if (amrDuration != null) put("amr_frame_duration_ms", kotlinx.serialization.json.JsonPrimitive(amrDuration))
+            }
         } finally {
             retriever.release()
         }
