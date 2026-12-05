@@ -55,7 +55,7 @@ internal object LocalMcpAudioTranscoder {
     }.getOrDefault(false)
 
     fun canDecode(mime: String): Boolean {
-        if (mime == "audio/raw") return true
+        if (mime == "audio/raw" || mime in setOf("audio/wav", "audio/x-wav", "audio/wave")) return true
         return runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
                 !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
