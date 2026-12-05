@@ -23,6 +23,25 @@ class LocalMcpProtocolTest {
             assertEquals(-32602, response["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
         }
     }
+    @Test fun helpResourceAndPromptAreAvailable() {
+        val resources = call("""{"jsonrpc":"2.0","id":1,"method":"resources/list"}""")
+        assertEquals(1, resources["result"]!!.jsonObject["resources"]!!.jsonArray.size)
+        val guide = call("""{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"wekite://help/connection"}}""")
+        assertEquals(1, guide["result"]!!.jsonObject["contents"]!!.jsonArray.size)
+        assertEquals(-32602, call("""{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"file:///private"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        val prompts = call("""{"jsonrpc":"2.0","id":4,"method":"prompts/list"}""")
+        assertEquals(1, prompts["result"]!!.jsonObject["prompts"]!!.jsonArray.size)
+        assertNotNull(call("""{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"reviewed_wechat_operation"}}""")["result"])
+    }
+    @Test fun additionalOperationsValidateExactArguments() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("list_official_accounts", buildJsonObject {}))
+        assertTrue(tools.valid("hide_conversation", buildJsonObject { put("conversation_id", "wxid_test") }))
+        assertTrue(tools.valid("revoke_message", buildJsonObject { put("conversation_id", "wxid_test"); put("message_id", "42") }))
+        assertFalse(tools.valid("revoke_message", buildJsonObject { put("conversation_id", "wxid_test"); put("message_id", "-1") }))
+        assertFalse(tools.valid("send_pat", buildJsonObject { put("conversation_id", "wxid_test") }))
+        assertTrue(tools.valid("send_pat", buildJsonObject { put("conversation_id", "wxid_test"); put("contact_id", "wxid_test") }))
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -54,7 +73,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(33, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(37, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
