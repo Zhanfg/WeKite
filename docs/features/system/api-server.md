@@ -52,3 +52,18 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 5. 验证微信重启、多个微信实例争用端口和功能关闭时的表现。记录不含凭据的结果。
 
 本阶段参考 WCX API 服务的架构思路，未复制其源码；完整功能移植须先确认其对应目录许可。
+
+
+## MCP Core 2.0 第一阶段（兼容增量）
+
+- 新增 list_official_accounts、hide_conversation、revoke_message、send_pat；全部需要手机确认。撤回只接受指定会话中本人发送的消息，返回宿主 API 接受状态，不保证服务端成功。拍一拍校验单聊对象或群成员。
+- 新增静态 Resources / Prompts：wekite://help/connection、reviewed_wechat_operation。没有通过资源接口暴露聊天内容或文件系统。
+- 桌面 Stdio 适配器：tools/wekite_mcp_stdio.py（Python 3 标准库，无第三方依赖）。
+- USB 连接：在已授权的 ADB 设备上执行 `adb forward tcp:3001 tcp:3001`。桌面客户端配置命令 `python3`、参数为桥接脚本绝对路径；通过其本地环境设置 WEKITE_MCP_TOKEN（当前手机显示的令牌，不要提交到仓库）。手机服务保持 loopback-only。结束后执行 `adb forward --remove tcp:3001`。
+- 桥接器不会自动重试写操作，不输出令牌，不连接外部地址；微信重启后须更新令牌。
+
+### 真人级操作路线（尚未实现）
+
+采用原生业务 API 优先、独立且由用户启用的 Android AccessibilityService 作为 UI 补充。仅在用户主动开启的操作会话内允许微信前台交互；离开微信、锁屏、撤销授权时停止。通过 UI 节点定位、滚动、点击、输入、返回与操作结果核验组合完成朋友圈、公众号、小程序、收藏、群管理、搜索等长尾流程。避免收集密码、验证码、支付信息及其他应用界面；付款、账号安全及其他高风险操作交还用户亲自确认。不能保证第三方小程序、定制渲染和版本变更后所有功能均可自动完成。
+
+仍待实现：客户端独立凭据与隔离、持续连接/事件推送、多任务队列、现代 2026-07-28 协议（必须实现 discovery 与路由头校验后再宣称支持）、远程私有 Gateway、完整管理界面以及真机兼容性测试。
