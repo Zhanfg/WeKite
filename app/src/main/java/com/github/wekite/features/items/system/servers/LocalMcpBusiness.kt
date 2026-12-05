@@ -70,8 +70,13 @@ internal object LocalMcpBusiness {
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id", "voice_id")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
+            }
+            args["voice_id"]?.let {
+                val id = it.jsonPrimitive.content
+                appendLine("语音包：${LocalMcpVoiceLibrary.find(id)?.name ?: "未找到"}")
+                appendLine("语音包 ID：$id")
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
         }
