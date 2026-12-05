@@ -125,6 +125,41 @@ class LocalMcpProtocolTest {
         assertFalse(tools.valid("voice_info", buildJsonObject { put("path", "/private") }))
         assertFalse(tools.valid("voice_info", buildJsonObject { put("uri", "content://example/audio") }))
     }
+    @Test fun pcmResamplerProducesExpectedAmrInputRate() {
+        val resampler = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 480_000)
+        resampler.append(8_000, FloatArray(160) { 0.5f })
+        assertEquals(160, resampler.sampleCount())
+        assertEquals(320, resampler.toByteArray().size)
+        assertEquals(0x00, resampler.toByteArray()[0].toInt() and 0xff)
+        assertEquals(0x40, resampler.toByteArray()[1].toInt() and 0xff)
+
+        val sixteen = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 480_000)
+        sixteen.append(16_000, FloatArray(320))
+        assertEquals(160, sixteen.sampleCount())
+
+        val fortyEight = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 480_000)
+        fortyEight.append(48_000, FloatArray(960))
+        assertEquals(160, fortyEight.sampleCount())
+
+        val fortyFour = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 480_000)
+        fortyFour.append(44_100, FloatArray(441))
+        assertEquals(80, fortyFour.sampleCount())
+    }
+    @Test fun pcmResamplerEnforcesDurationAndStableRate() {
+        val bounded = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 160)
+        assertThrows(IllegalArgumentException::class.java) { bounded.append(8_000, FloatArray(161)) }
+        val stable = com.github.wekite.features.items.system.servers.LocalMcpAudioTranscoder.PcmResampler(8_000, 480_000)
+        stable.append(16_000, FloatArray(160))
+        assertThrows(IllegalArgumentException::class.java) { stable.append(48_000, FloatArray(160)) }
+    }
+    @Test fun voiceCodecDiscoveryIsReadOnlyAndHasNoCallerPaths() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("voice_codec_capabilities", buildJsonObject {}))
+        assertFalse(tools.valid("voice_codec_capabilities", buildJsonObject { put("path", "/private") }))
+        val schema = tools.schemas().associateBy { it["name"]!!.jsonPrimitive.content }
+        assertEquals(true, schema.getValue("voice_codec_capabilities")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+        assertEquals(false, schema.getValue("send_voice")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -156,7 +191,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(50, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(51, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
