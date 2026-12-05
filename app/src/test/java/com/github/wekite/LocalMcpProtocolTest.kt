@@ -42,6 +42,21 @@ class LocalMcpProtocolTest {
         assertFalse(tools.valid("send_pat", buildJsonObject { put("conversation_id", "wxid_test") }))
         assertTrue(tools.valid("send_pat", buildJsonObject { put("conversation_id", "wxid_test"); put("contact_id", "wxid_test") }))
     }
+    @Test fun groupMemberAndLabelEditsAreScoped() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        fun member(target: String) = buildJsonObject {
+            put("conversation_id", target); put("contact_id", "wxid_member")
+        }
+        assertTrue(tools.valid("get_group_member", member("123@chatroom")))
+        assertFalse(tools.valid("get_group_member", member("wxid_test")))
+        val label = buildJsonObject { put("conversation_id", "wxid_test"); put("label_name", "work") }
+        assertTrue(tools.valid("add_contact_label", label))
+        assertTrue(tools.valid("remove_contact_label", label))
+        assertFalse(tools.valid("add_contact_label", buildJsonObject { put("conversation_id", "wxid_test") }))
+        val schemas = tools.schemas().associateBy { it["name"]!!.jsonPrimitive.content }
+        assertEquals(false, schemas.getValue("remove_contact_label")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+        assertEquals(true, schemas.getValue("get_group_member")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -73,7 +88,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(37, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(40, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
