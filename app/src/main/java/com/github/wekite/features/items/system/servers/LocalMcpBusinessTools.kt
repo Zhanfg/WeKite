@@ -53,6 +53,10 @@ internal object LocalMcpBusinessTools {
         Spec("get_message_info", "Read metadata for one approved message in a specified conversation", listOf("conversation_id", "message_id")),
         Spec("voice_info", "Select one local audio file on the phone and approve metadata inspection; no audio content is exported"),
         Spec("voice_codec_capabilities", "List local Android audio decoders and report AMR-NB encoder availability"),
+        Spec("voice_library_list", "List up to 100 locally imported WeChat voice packs"),
+        Spec("voice_library_import", "Select and import one local audio file into the private voice library; convert to AMR-NB if needed"),
+        Spec("voice_library_delete", "Delete one voice pack from the private local library", listOf("voice_id")),
+        Spec("voice_library_send", "Send one saved voice pack to an approved WeChat conversation", listOf("conversation_id", "voice_id")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
@@ -60,7 +64,7 @@ internal object LocalMcpBusinessTools {
         buildJsonObject {
             put("name", spec.name)
             put("description", spec.description)
-            val writes = setOf("send_voice", "forward_text_copy", "share_video_link", "send_sticker", "share_music", "send_text", "send_image", "send_file", "send_video", "share_contact",
+            val writes = setOf("send_voice", "voice_library_import", "voice_library_delete", "voice_library_send", "forward_text_copy", "share_video_link", "send_sticker", "share_music", "send_text", "send_image", "send_file", "send_video", "share_contact",
                 "share_link", "send_quote", "send_pat", "mark_read", "set_pinned", "set_dnd",
                 "create_label", "hide_conversation", "revoke_message", "add_contact_label", "remove_contact_label")
             val controls = setOf("run_read_workflow", "schedule_read_workflow", "cancel_request", "request_result")
@@ -86,7 +90,7 @@ internal object LocalMcpBusinessTools {
             val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@all false
             when (key) {
                 "conversation_id", "contact_id", "source_conversation_id" -> text.matches(Regex("[A-Za-z0-9_@.-]{1,128}"))
-                "request_id" -> text.matches(Regex("[a-f0-9-]{36}"))
+                "request_id", "voice_id" -> runCatching { java.util.UUID.fromString(text).toString() == text }.getOrDefault(false)
                 "text" -> text.isNotBlank() && text.length <= 1000
                 "keyword" -> text.isNotBlank() && text.length <= 128
                 "after_msg_id" -> text == "start" || (text.matches(Regex("[0-9]{1,19}")) && (text.toLongOrNull() ?: -1L) >= 0L)
