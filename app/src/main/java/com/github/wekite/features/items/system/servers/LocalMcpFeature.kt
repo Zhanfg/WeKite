@@ -179,7 +179,7 @@ object LocalMcpFeature : ClickableFeature() {
                 confirmation.show()
                 if (previewable) attachVoicePreview(context, confirmation, request, uri)
             }
-            launcher.launch(arrayOf(when (request.name) { "send_image", "send_sticker" -> "image/*"; "send_video" -> "video/*"; "send_voice", "voice_info" -> "audio/*"; else -> "*/*" }))
+            launcher.launch(arrayOf(when (request.name) { "send_image", "send_sticker" -> "image/*"; "send_video" -> "video/*"; "send_voice", "voice_info", "voice_library_import" -> "audio/*"; else -> "*/*" }))
         } catch (_: Exception) {
             launcher?.unregister()
             LocalMcpBusiness.reject(request.id)
