@@ -42,6 +42,11 @@ internal object LocalMcpBusiness {
                 "get_contact" -> "查询指定好友基本信息"
                 "get_group" -> "查询指定群聊基本信息"
                 "send_video" -> "选择并发送一个本地视频"
+                "send_sticker" -> "选择并向指定会话发送一个本地表情包（可能以图片发送）"
+                "share_music" -> "向指定会话分享一张音乐卡片"
+                "search_contacts" -> "按关键词查询最多 50 位好友"
+                "search_groups" -> "按关键词查询最多 50 个群聊"
+                "list_contacts_by_label" -> "读取指定标签下最多 50 位好友的 ID"
                 "share_contact" -> "发送指定联系人名片"
                 "list_official_accounts" -> "读取最多 50 个公众号的 ID 和名称"
                 "hide_conversation" -> "隐藏指定会话（不删除消息）"
@@ -55,7 +60,7 @@ internal object LocalMcpBusiness {
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
@@ -167,7 +172,7 @@ internal object LocalMcpBusiness {
             expire()
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
-            if ((candidate.name in setOf("send_image", "send_file", "send_video")) != (attachment != null)) return
+            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker")) != (attachment != null)) return
             phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
@@ -245,15 +250,17 @@ internal object LocalMcpBusiness {
             "list_unread" -> LocalMcpQueries.unread()
             "search_messages" -> LocalMcpQueries.search(target, req.args["keyword"]!!.jsonPrimitive.content)
             "poll_new_messages" -> LocalMcpQueries.poll(target, req.args["after_msg_id"]!!.jsonPrimitive.content.let { if (it == "start") null else it.toLong() })
-            "send_image", "send_file", "send_video" -> buildJsonObject {
+            "send_image", "send_file", "send_video", "send_sticker" -> buildJsonObject {
                 check(WeMessageApi.isActive)
-                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name == "send_image", req.name == "send_video")
+                val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name in setOf("send_image", "send_sticker"), req.name == "send_video")
                 var accepted = false
                 try {
                     check(synchronized(lock) { active && current?.id == req.id && now() < req.expires })
                     check(WeApi.selfWxId == req.account)
                     accepted = if (req.name == "send_image") {
                         WeMessageApi.sendImage(target, selected.file.absolutePath)
+                    } else if (req.name == "send_sticker") {
+                        WeMessageApi.sendSticker(target, selected.file.absolutePath)
                     } else if (req.name == "send_video") {
                         WeMessageApi.sendVideo(target, selected.file.absolutePath)
                     } else {
@@ -400,6 +407,37 @@ internal object LocalMcpBusiness {
                 val observed = WeContactLabelApi.getLabelNamesForContact(target)
                 put("state_matches", observed.toSet() == desired.toSet())
                 put("server_confirmed", false)
+            }
+            "search_contacts" -> buildJsonArray {
+                val keyword = req.args.getValue("keyword").jsonPrimitive.content
+                WeDatabaseApi.getFriends().asSequence().filter {
+                    it.wxId.contains(keyword, ignoreCase = true) || it.displayName.contains(keyword, ignoreCase = true)
+                }.take(50).forEach { item -> addJsonObject {
+                    put("id", item.wxId); put("name", item.displayName.take(256))
+                } }
+            }
+            "search_groups" -> buildJsonArray {
+                val keyword = req.args.getValue("keyword").jsonPrimitive.content
+                WeDatabaseApi.getGroups().asSequence().filter {
+                    it.wxId.contains(keyword, ignoreCase = true) || it.displayName.contains(keyword, ignoreCase = true)
+                }.take(50).forEach { item -> addJsonObject {
+                    put("id", item.wxId); put("name", item.displayName.take(256))
+                } }
+            }
+            "list_contacts_by_label" -> buildJsonArray {
+                check(WeContactLabelApi.isActive)
+                val label = req.args.getValue("label_name").jsonPrimitive.content
+                check(WeContactLabelApi.getAllLabels().any { it.labelName == label })
+                val friends = WeDatabaseApi.getFriends().map { it.wxId }.toHashSet()
+                WeContactLabelApi.getContactsByLabelName(label).asSequence()
+                    .filter { it in friends }.distinct().take(50).forEach { add(JsonPrimitive(it)) }
+            }
+            "share_music" -> buildJsonObject {
+                check(WeMessageApi.isActive && stillApproved(req))
+                put("queued", WeMessageApi.shareMusic(target,
+                    req.args.getValue("title").jsonPrimitive.content, "",
+                    req.args.getValue("url").jsonPrimitive.content,
+                    req.args.getValue("music_data_url").jsonPrimitive.content, null))
             }
             "send_text" -> buildJsonObject {
                 check(WeMessageApi.isActive)
