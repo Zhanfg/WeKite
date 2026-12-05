@@ -185,7 +185,8 @@ internal object LocalMcpBusiness {
                 if (active && current?.id == req.id && phase == "running") {
                     scheduled = null
                     current = req.copy(expires = expiration())
-                    phase = "completed"
+                    // Keep status polling consistent with the terminal result.
+                    phase = out.getValue("status").jsonPrimitive.content
                     result = out
                 }
             }
