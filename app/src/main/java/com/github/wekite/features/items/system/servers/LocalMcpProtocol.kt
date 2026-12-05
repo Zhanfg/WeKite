@@ -39,7 +39,7 @@ internal object LocalMcpProtocol {
         if (request.containsKey("params") && params == null) return error(id, -32602, "Invalid params")
         val result = when (method) {
             "initialize" -> {
-                val requested = (params?.get("protocolVersion") as? JsonPrimitive)?.contentOrNull
+                val requested = (params?.get("protocolVersion") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
                 if (requested == null) return error(id, -32602, "Missing protocolVersion")
                 buildJsonObject {
                     put("protocolVersion", if (supports(requested)) requested else "2025-11-25")
@@ -71,7 +71,7 @@ internal object LocalMcpProtocol {
                 }
             }
             "tools/call" -> {
-                val name = (params?.get("name") as? JsonPrimitive)?.contentOrNull
+                val name = (params?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
                 if (business != null && name != null && LocalMcpBusinessTools.contains(name)) {
                     val args = (params?.get("arguments") ?: buildJsonObject {}) as? JsonObject
                         ?: return error(id, -32602, "Invalid arguments")
