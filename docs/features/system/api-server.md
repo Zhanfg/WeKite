@@ -94,3 +94,11 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - share_video_link(conversation_id, title, url)：逐次确认后分享 HTTPS 视频链接卡片，不主动下载视频。
 - get_message_info(conversation_id, message_id)：按指定会话和消息 ID 查询类型、时间及收发方向，不返回媒体文件。
 - 共 49 个工具。语音文件解析、原生宿主发送和真机适配尚未验证；收藏、朋友圈及完整群管理仍需可靠宿主实现。
+
+
+### Core 2.0 第五批：微信语音子系统
+
+- voice_info()：手机主动选择音频并确认，返回 MIME、时长、字节大小及 AMR-NB 帧校验结果，不返回内容或路径。临时副本在处理结束后删除。
+- send_voice：改为解析 AMR-NB 存储帧计算时长（每帧 20 ms，最多 3000 帧），拒绝错误头、保留帧类型、截断及超限。帧结构有效不代表内容或播放质量已验证。
+- 语音确认界面增加手机端试听按钮：使用 Android MediaPlayer，用户主动启动，退出确认弹窗或应用进入后台时释放；试听 URI 与发送时的读取来自同一个用户选定 URI，但内容提供者理论上可以改变内容，因此不声称字节级一致。
+- 新增 AMR 边界及 voice_info 参数回归测试。当前 50 个工具。暂未接入 FunBox 源码、SILK 编解码、音频转码、TTS 或持久化语音库。仍需 Android 真机验证。
