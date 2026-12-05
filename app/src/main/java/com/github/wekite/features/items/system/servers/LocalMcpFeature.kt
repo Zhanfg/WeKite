@@ -70,8 +70,8 @@ object LocalMcpFeature : ClickableFeature() {
             .setTitle("确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice")) "选择文件" else "仅允许本次") { _, _ ->
-                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice")) selectAttachment(context, request)
+            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) "选择文件" else "仅允许本次") { _, _ ->
+                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) selectAttachment(context, request)
                 else LocalMcpBusiness.approve(request.id)
             }
         if (request.name in LocalMcpReadGrant.eligible) dialog.setNeutralButton("临时只读授权") { _, _ ->
@@ -84,6 +84,68 @@ object LocalMcpFeature : ClickableFeature() {
         } else if (LocalMcpBusiness.hasReadGrant()) dialog.setNeutralButton("撤销只读授权") { _, _ -> LocalMcpBusiness.revokeReadGrant() }
         dialog.show()
     }
+    /** Playback is explicitly started by the phone user and released on dismissal/background. */
+    private fun attachVoicePreview(
+        context: ComponentActivity,
+        dialog: AlertDialog,
+        request: LocalMcpBusiness.Request,
+        uri: android.net.Uri
+    ) {
+        val button = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        var player: android.media.MediaPlayer? = null
+        fun stop() {
+            val current = player
+            player = null
+            current?.let { runCatching { it.release() } }
+            button.text = "试听"
+        }
+        val observer = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) { stop() }
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { stop() }
+        }
+        context.lifecycle.addObserver(observer)
+        dialog.setOnDismissListener {
+            stop()
+            context.lifecycle.removeObserver(observer)
+        }
+        button.setOnClickListener {
+            if (player != null) {
+                stop()
+                return@setOnClickListener
+            }
+            if (LocalMcpBusiness.pending()?.id != request.id ||
+                !context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                return@setOnClickListener
+            }
+            try {
+                val candidate = android.media.MediaPlayer()
+                player = candidate
+                button.text = "停止试听"
+                candidate.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                candidate.setDataSource(context, uri)
+                candidate.setOnPreparedListener {
+                    if (player === it && dialog.isShowing &&
+                        LocalMcpBusiness.pending()?.id == request.id &&
+                        context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        runCatching { it.start() }.onFailure { stop() }
+                    } else if (player === it) stop()
+                }
+                candidate.setOnCompletionListener { if (player === it) stop() }
+                candidate.setOnErrorListener { mp, _, _ ->
+                    if (player === mp) stop()
+                    android.widget.Toast.makeText(context, "此音频暂无法试听", android.widget.Toast.LENGTH_SHORT).show()
+                    true
+                }
+                candidate.prepareAsync()
+            } catch (_: Exception) {
+                stop()
+                android.widget.Toast.makeText(context, "此音频暂无法试听", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun selectAttachment(context: ComponentActivity, request: LocalMcpBusiness.Request) {
         // Register without a lifecycle owner because the settings activity is already STARTED.
         // The unique key and explicit unregister prevent stale callbacks from approving new requests.
@@ -102,14 +164,21 @@ object LocalMcpFeature : ClickableFeature() {
                     LocalMcpBusiness.reject(request.id)
                     return@register
                 }
-                AlertDialog.Builder(context)
-                    .setTitle("确认发送所选附件")
+                val inspecting = request.name == "voice_info"
+                val builder = AlertDialog.Builder(context)
+                    .setTitle(if (inspecting) "确认读取音频信息" else "确认发送所选附件")
                     .setMessage(request.summary() + "\n文件：" + filename + "\n最大 10 MiB")
                     .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-                    .setPositiveButton("发送") { _, _ -> LocalMcpBusiness.approve(request.id, uri) }
-                    .show()
+                    .setPositiveButton(if (inspecting) "读取信息" else "发送") { _, _ ->
+                        LocalMcpBusiness.approve(request.id, uri)
+                    }
+                val previewable = request.name == "send_voice" || inspecting
+                if (previewable) builder.setNeutralButton("试听", null)
+                val confirmation = builder.create()
+                confirmation.show()
+                if (previewable) attachVoicePreview(context, confirmation, request, uri)
             }
-            launcher.launch(arrayOf(when (request.name) { "send_image", "send_sticker" -> "image/*"; "send_video" -> "video/*"; "send_voice" -> "audio/*"; else -> "*/*" }))
+            launcher.launch(arrayOf(when (request.name) { "send_image", "send_sticker" -> "image/*"; "send_video" -> "video/*"; "send_voice", "voice_info" -> "audio/*"; else -> "*/*" }))
         } catch (_: Exception) {
             launcher?.unregister()
             LocalMcpBusiness.reject(request.id)
