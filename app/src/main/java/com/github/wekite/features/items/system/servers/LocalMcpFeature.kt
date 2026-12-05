@@ -70,8 +70,8 @@ object LocalMcpFeature : ClickableFeature() {
             .setTitle("确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) "选择文件" else "仅允许本次") { _, _ ->
-                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info")) selectAttachment(context, request)
+            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import")) "选择文件" else "仅允许本次") { _, _ ->
+                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import")) selectAttachment(context, request)
                 else LocalMcpBusiness.approve(request.id)
             }
         if (request.name in LocalMcpReadGrant.eligible) dialog.setNeutralButton("临时只读授权") { _, _ ->
