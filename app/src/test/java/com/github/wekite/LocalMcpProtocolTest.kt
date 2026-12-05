@@ -57,6 +57,30 @@ class LocalMcpProtocolTest {
         assertEquals(false, schemas.getValue("remove_contact_label")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
         assertEquals(true, schemas.getValue("get_group_member")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
     }
+    @Test fun stickerAndMusicRequireSafeArguments() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("send_sticker", buildJsonObject { put("conversation_id", "wxid_test") }))
+        assertFalse(tools.valid("send_sticker", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("path", "/private")
+        }))
+        fun music(url: String) = buildJsonObject {
+            put("conversation_id", "wxid_test"); put("title", "test")
+            put("url", "https://example.com/music"); put("music_data_url", url)
+        }
+        assertTrue(tools.valid("share_music", music("https://example.com/audio")))
+        assertFalse(tools.valid("share_music", music("file:///private")))
+        assertFalse(tools.valid("share_music", music("https://user@example.com/audio")))
+    }
+    @Test fun discoveryRequiresBoundedQuery() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        for (name in listOf("search_contacts", "search_groups")) {
+            assertTrue(tools.valid(name, buildJsonObject { put("keyword", "test") }))
+            assertFalse(tools.valid(name, buildJsonObject { put("keyword", "") }))
+            assertFalse(tools.valid(name, buildJsonObject { put("keyword", "x".repeat(129)) }))
+        }
+        assertTrue(tools.valid("list_contacts_by_label", buildJsonObject { put("label_name", "work") }))
+        assertFalse(tools.valid("list_contacts_by_label", buildJsonObject {}))
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -88,7 +112,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(40, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(45, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
