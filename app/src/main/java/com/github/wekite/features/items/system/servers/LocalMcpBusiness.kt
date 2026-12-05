@@ -348,7 +348,7 @@ internal object LocalMcpBusiness {
             }
             "list_official_accounts" -> buildJsonArray {
                 WeDatabaseApi.getOfficialAccounts().take(50).forEach { item -> addJsonObject {
-                    put("id", item.wxId); put("name", item.displayName.take(256))
+                    put("id", item.wxId); put("name", item.nickname.take(256))
                 } }
             }
             "hide_conversation" -> buildJsonObject {
