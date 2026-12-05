@@ -273,6 +273,8 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.websockets)
+    implementation("io.ktor:ktor-server-core")
+    implementation("io.ktor:ktor-server-cio")
 
     implementation(libs.osmdroid.android)
 

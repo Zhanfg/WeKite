@@ -2,10 +2,17 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, dev/mcp-integration]
   workflow_dispatch:
 
 jobs:
+  test_stdio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test local MCP stdio adapter
+        run: python3 -m unittest discover -s tools -p 'test_wekite_mcp_stdio.py' -v
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -56,6 +63,9 @@ jobs:
           else
             echo "no keystore secret, using debug signing"
           fi
+
+      - name: Test MCP protocol
+        run: ./gradlew testStandardDebugUnitTest --tests com.github.wekite.LocalMcpProtocolTest
 
       - name: Build APK
         run: ./gradlew assembleStandardRelease --warning-mode all --rerun-tasks

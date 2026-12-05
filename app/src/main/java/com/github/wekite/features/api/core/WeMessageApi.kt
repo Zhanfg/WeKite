@@ -1268,7 +1268,7 @@ object WeMessageApi : ApiFeature(), IResolveDex {
      * 而 [sendText] 会把两者都压成 false。
      */
     fun sendTextOrThrow(toUser: String, text: String): Boolean {
-        WeLogger.i(TAG, "sending text message: $text")
+        WeLogger.i(TAG, "sending text message")
         WeLogger.i(TAG, "sendText stage 1/3: resolving send-msg object")
         val sendMsgObject = methodGetSendMsgObject.method.invoke(null)
         if (sendMsgObject == null) {
