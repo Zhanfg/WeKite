@@ -81,6 +81,29 @@ class LocalMcpProtocolTest {
         assertTrue(tools.valid("list_contacts_by_label", buildJsonObject { put("label_name", "work") }))
         assertFalse(tools.valid("list_contacts_by_label", buildJsonObject {}))
     }
+    @Test fun voiceAndForwardingAreScoped() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("send_voice", buildJsonObject { put("conversation_id", "wxid_test") }))
+        assertFalse(tools.valid("send_voice", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("path", "/private")
+        }))
+        fun forward(source: String, text: String) = buildJsonObject {
+            put("conversation_id", "wxid_target"); put("source_conversation_id", source)
+            put("message_id", "42"); put("text", text)
+        }
+        assertTrue(tools.valid("forward_text_copy", forward("wxid_source", "hello")))
+        assertFalse(tools.valid("forward_text_copy", forward("", "hello")))
+        assertFalse(tools.valid("forward_text_copy", forward("wxid_source", "")))
+        assertTrue(tools.valid("get_message_info", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("message_id", "42")
+        }))
+        assertFalse(tools.valid("get_message_info", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("message_id", "0")
+        }))
+        assertFalse(tools.valid("share_video_link", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("title", "test"); put("url", "file:///private")
+        }))
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -112,7 +135,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(45, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(49, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
