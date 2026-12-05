@@ -66,23 +66,104 @@ object LocalMcpFeature : ClickableFeature() {
             dialog.show()
             return
         }
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("确认本地 MCP 请求")
+        val attachmentRequest = request.name in setOf(
+            "send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import"
+        )
+        val voicePackSend = request.name == "voice_library_send"
+        val builder = AlertDialog.Builder(context)
+            .setTitle(if (voicePackSend) "确认发送语音包" else "确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import")) "选择文件" else "仅允许本次") { _, _ ->
-                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice", "voice_info", "voice_library_import")) selectAttachment(context, request)
+            .setPositiveButton(
+                when {
+                    attachmentRequest -> "选择文件"
+                    voicePackSend -> "发送语音"
+                    else -> "仅允许本次"
+                }
+            ) { _, _ ->
+                if (attachmentRequest) selectAttachment(context, request)
                 else LocalMcpBusiness.approve(request.id)
             }
-        if (request.name in LocalMcpReadGrant.eligible) dialog.setNeutralButton("临时只读授权") { _, _ ->
-            AlertDialog.Builder(context)
-                .setTitle("授权同一会话和工具")
-                .setMessage(request.summary() + "\n\n本次操作及随后最多 10 次同类读取，10 分钟内有效。可在业务请求界面撤销，不含发送、搜索或其他会话。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("授权") { _, _ -> LocalMcpBusiness.grantReadAndApprove(request.id) }
-                .show()
-        } else if (LocalMcpBusiness.hasReadGrant()) dialog.setNeutralButton("撤销只读授权") { _, _ -> LocalMcpBusiness.revokeReadGrant() }
+        if (voicePackSend) {
+            builder.setNeutralButton("试听", null)
+        } else if (request.name in LocalMcpReadGrant.eligible) {
+            builder.setNeutralButton("临时只读授权") { _, _ ->
+                AlertDialog.Builder(context)
+                    .setTitle("授权同一会话和工具")
+                    .setMessage(request.summary() + "\n\n本次操作及随后最多 10 次同类读取，10 分钟内有效。可在业务请求界面撤销，不含发送、搜索或其他会话。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("授权") { _, _ -> LocalMcpBusiness.grantReadAndApprove(request.id) }
+                    .show()
+            }
+        } else if (LocalMcpBusiness.hasReadGrant()) {
+            builder.setNeutralButton("撤销只读授权") { _, _ -> LocalMcpBusiness.revokeReadGrant() }
+        }
+        val dialog = builder.create()
         dialog.show()
+        if (voicePackSend) attachVoicePackPreview(context, dialog, request)
+    }
+    private fun attachVoicePackPreview(
+        context: ComponentActivity,
+        dialog: AlertDialog,
+        request: LocalMcpBusiness.Request
+    ) {
+        val button = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        var player: android.media.MediaPlayer? = null
+        fun stop() {
+            val current = player
+            player = null
+            current?.let { runCatching { it.release() } }
+            button.text = "试听"
+        }
+        val observer = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) { stop() }
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { stop() }
+        }
+        context.lifecycle.addObserver(observer)
+        dialog.setOnDismissListener {
+            stop()
+            context.lifecycle.removeObserver(observer)
+        }
+        button.setOnClickListener {
+            if (player != null) {
+                stop()
+                return@setOnClickListener
+            }
+            if (LocalMcpBusiness.pending()?.id != request.id ||
+                !context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@setOnClickListener
+            val pack = request.args["voice_id"]?.jsonPrimitive?.content?.let(LocalMcpVoiceLibrary::find)
+            if (pack == null || !pack.file.isFile) {
+                android.widget.Toast.makeText(context, "语音包不存在", android.widget.Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            try {
+                val candidate = android.media.MediaPlayer()
+                player = candidate
+                button.text = "停止试听"
+                candidate.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                candidate.setDataSource(pack.file.absolutePath)
+                candidate.setOnPreparedListener {
+                    if (player === it && dialog.isShowing &&
+                        LocalMcpBusiness.pending()?.id == request.id &&
+                        context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                        LocalMcpVoiceLibrary.find(pack.id) != null) {
+                        runCatching { it.start() }.onFailure { stop() }
+                    } else if (player === it) stop()
+                }
+                candidate.setOnCompletionListener { if (player === it) stop() }
+                candidate.setOnErrorListener { mp, _, _ ->
+                    if (player === mp) stop()
+                    android.widget.Toast.makeText(context, "此语音包暂无法试听", android.widget.Toast.LENGTH_SHORT).show()
+                    true
+                }
+                candidate.prepareAsync()
+            } catch (_: Exception) {
+                stop()
+                android.widget.Toast.makeText(context, "此语音包暂无法试听", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     /** Playback is explicitly started by the phone user and released on dismissal/background. */
     private fun attachVoicePreview(
