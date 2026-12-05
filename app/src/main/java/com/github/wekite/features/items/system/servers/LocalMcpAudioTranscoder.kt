@@ -304,6 +304,7 @@ internal object LocalMcpAudioTranscoder {
         info.isEncoder && info.supportedTypes.any { it.equals(AMR_MIME, ignoreCase = true) } &&
             runCatching {
                 val caps = info.getCapabilitiesForType(AMR_MIME).audioCapabilities
+                    ?: return@runCatching false
                 caps.isSampleRateSupported(SAMPLE_RATE) && caps.bitrateRange.contains(BIT_RATE) &&
                     caps.maxInputChannelCount >= 1
             }.getOrDefault(false)
