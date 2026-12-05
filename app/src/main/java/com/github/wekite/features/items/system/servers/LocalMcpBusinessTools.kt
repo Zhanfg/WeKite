@@ -55,6 +55,7 @@ internal object LocalMcpBusinessTools {
         Spec("voice_codec_capabilities", "List local Android audio decoders and report AMR-NB encoder availability"),
         Spec("voice_library_list", "List up to 100 locally imported WeChat voice packs"),
         Spec("voice_library_import", "Select and import one local audio file into the private voice library; convert to AMR-NB if needed"),
+        Spec("voice_library_rename", "Rename one approved local voice pack without changing its ID", listOf("voice_id", "voice_name")),
         Spec("voice_library_delete", "Delete one voice pack from the private local library", listOf("voice_id")),
         Spec("voice_library_send", "Send one saved voice pack to an approved WeChat conversation", listOf("conversation_id", "voice_id")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
@@ -64,7 +65,7 @@ internal object LocalMcpBusinessTools {
         buildJsonObject {
             put("name", spec.name)
             put("description", spec.description)
-            val writes = setOf("send_voice", "voice_library_import", "voice_library_delete", "voice_library_send", "forward_text_copy", "share_video_link", "send_sticker", "share_music", "send_text", "send_image", "send_file", "send_video", "share_contact",
+            val writes = setOf("send_voice", "voice_library_import", "voice_library_rename", "voice_library_delete", "voice_library_send", "forward_text_copy", "share_video_link", "send_sticker", "share_music", "send_text", "send_image", "send_file", "send_video", "share_contact",
                 "share_link", "send_quote", "send_pat", "mark_read", "set_pinned", "set_dnd",
                 "create_label", "hide_conversation", "revoke_message", "add_contact_label", "remove_contact_label")
             val controls = setOf("run_read_workflow", "schedule_read_workflow", "cancel_request", "request_result")
@@ -95,6 +96,7 @@ internal object LocalMcpBusinessTools {
                 "keyword" -> text.isNotBlank() && text.length <= 128
                 "after_msg_id" -> text == "start" || (text.matches(Regex("[0-9]{1,19}")) && (text.toLongOrNull() ?: -1L) >= 0L)
                 "enabled" -> text == "true" || text == "false"
+                "voice_name" -> text.isNotBlank() && text.length <= 48 && text.matches(Regex("[\\p{L}\\p{N} _-]+"))
                 "label_name" -> text.isNotBlank() && text.length <= 32 && text.none { it.isISOControl() }
                 "title" -> text.isNotBlank() && text.length <= 128 && text.none { it.isISOControl() }
                 "message_id" -> (text.toLongOrNull() ?: 0L) > 0 && text.matches(Regex("[0-9]{1,19}"))
