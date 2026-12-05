@@ -70,8 +70,8 @@ object LocalMcpFeature : ClickableFeature() {
             .setTitle("确认本地 MCP 请求")
             .setMessage(request.summary() + "\n\n结果将交给已认证的本地客户端。")
             .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video")) "选择文件" else "仅允许本次") { _, _ ->
-                if (request.name in setOf("send_image", "send_file", "send_video")) selectAttachment(context, request)
+            .setPositiveButton(if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker")) "选择文件" else "仅允许本次") { _, _ ->
+                if (request.name in setOf("send_image", "send_file", "send_video", "send_sticker")) selectAttachment(context, request)
                 else LocalMcpBusiness.approve(request.id)
             }
         if (request.name in LocalMcpReadGrant.eligible) dialog.setNeutralButton("临时只读授权") { _, _ ->
@@ -109,7 +109,7 @@ object LocalMcpFeature : ClickableFeature() {
                     .setPositiveButton("发送") { _, _ -> LocalMcpBusiness.approve(request.id, uri) }
                     .show()
             }
-            launcher.launch(arrayOf(when (request.name) { "send_image" -> "image/*"; "send_video" -> "video/*"; else -> "*/*" }))
+            launcher.launch(arrayOf(when (request.name) { "send_image", "send_sticker" -> "image/*"; "send_video" -> "video/*"; else -> "*/*" }))
         } catch (_: Exception) {
             launcher?.unregister()
             LocalMcpBusiness.reject(request.id)
