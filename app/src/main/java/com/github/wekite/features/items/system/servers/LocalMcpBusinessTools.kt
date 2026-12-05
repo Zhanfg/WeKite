@@ -35,6 +35,10 @@ internal object LocalMcpBusinessTools {
         Spec("get_group", "Read display name and ID for one approved group", listOf("conversation_id")),
         Spec("send_video", "Select and confirm one local video", listOf("conversation_id")),
         Spec("share_contact", "Share one approved contact card", listOf("conversation_id", "contact_id")),
+        Spec("list_official_accounts", "List up to 50 subscribed official accounts after approval"),
+        Spec("hide_conversation", "Hide one approved conversation without deleting messages", listOf("conversation_id")),
+        Spec("revoke_message", "Request revocation of one outgoing message in the approved conversation", listOf("conversation_id", "message_id")),
+        Spec("send_pat", "Send one approved pat to a member of the specified conversation", listOf("conversation_id", "contact_id")),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
