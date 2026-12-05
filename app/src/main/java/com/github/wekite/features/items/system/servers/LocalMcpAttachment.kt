@@ -22,6 +22,24 @@ internal object LocalMcpAttachment {
             .ifBlank { "attachment" }
     }
 
+    /** Only AMR-NB files that Android can parse, within WeChat's 60-second voice limit. */
+    fun voiceDurationMs(file: File): Int {
+        val header = ByteArray(6)
+        java.io.DataInputStream(file.inputStream()).use { it.readFully(header) }
+        require(header.contentEquals("#!AMR\n".toByteArray(Charsets.US_ASCII)))
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(
+                android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toIntOrNull() ?: error("unknown voice duration")
+            require(duration in 1..60_000)
+            return duration
+        } finally {
+            retriever.release()
+        }
+    }
+
     fun stage(uri: Uri, image: Boolean, video: Boolean = false): Selected {
         require(uri.scheme == "content")
         val app = HostInfo.application
