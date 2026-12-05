@@ -165,14 +165,15 @@ object LocalMcpFeature : ClickableFeature() {
                     return@register
                 }
                 val inspecting = request.name == "voice_info"
+                val importing = request.name == "voice_library_import"
                 val builder = AlertDialog.Builder(context)
-                    .setTitle(if (inspecting) "确认读取音频信息" else "确认发送所选附件")
+                    .setTitle(when { inspecting -> "确认读取音频信息"; importing -> "确认导入语音包"; else -> "确认发送所选附件" })
                     .setMessage(request.summary() + "\n文件：" + filename + "\n最大 10 MiB")
                     .setNegativeButton("拒绝") { _, _ -> LocalMcpBusiness.reject(request.id) }
-                    .setPositiveButton(if (inspecting) "读取信息" else "发送") { _, _ ->
+                    .setPositiveButton(when { inspecting -> "读取信息"; importing -> "导入语音包"; else -> "发送" }) { _, _ ->
                         LocalMcpBusiness.approve(request.id, uri)
                     }
-                val previewable = request.name == "send_voice" || inspecting
+                val previewable = request.name == "send_voice" || inspecting || importing
                 if (previewable) builder.setNeutralButton("试听", null)
                 val confirmation = builder.create()
                 confirmation.show()
