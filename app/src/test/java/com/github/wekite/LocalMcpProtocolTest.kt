@@ -104,6 +104,27 @@ class LocalMcpProtocolTest {
             put("conversation_id", "wxid_test"); put("title", "test"); put("url", "file:///private")
         }))
     }
+    @Test fun amrFrameDurationAndLimits() {
+        val parser = com.github.wekite.features.items.system.servers.LocalMcpAmr
+        val magic = "#!AMR\n".toByteArray(Charsets.US_ASCII)
+        val frame = byteArrayOf(4) + ByteArray(12)
+        fun parse(bytes: ByteArray) = parser.durationMs(bytes.inputStream())
+        assertEquals(20, parse(magic + frame))
+        assertEquals(40, parse(magic + frame + frame))
+        assertEquals(60_000, parse(magic + ByteArray(3000 * frame.size) { frame[it % frame.size] }))
+        assertThrows(IllegalArgumentException::class.java) { parse(magic) }
+        assertThrows(IllegalArgumentException::class.java) { parse(magic + frame.copyOf(4)) }
+        assertThrows(IllegalArgumentException::class.java) { parse(magic + byteArrayOf(0x84.toByte())) }
+        assertThrows(IllegalStateException::class.java) { parse(magic + byteArrayOf(76)) }
+        assertThrows(IllegalArgumentException::class.java) { parse(magic + ByteArray(3001 * frame.size) { frame[it % frame.size] }) }
+        assertThrows(IllegalArgumentException::class.java) { parse("#!AMR-WB\n".toByteArray() + frame) }
+    }
+    @Test fun audioInfoOnlyAcceptsPhoneSelection() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        assertTrue(tools.valid("voice_info", buildJsonObject {}))
+        assertFalse(tools.valid("voice_info", buildJsonObject { put("path", "/private") }))
+        assertFalse(tools.valid("voice_info", buildJsonObject { put("uri", "content://example/audio") }))
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -135,7 +156,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(49, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(50, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
