@@ -67,3 +67,12 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 采用原生业务 API 优先、独立且由用户启用的 Android AccessibilityService 作为 UI 补充。仅在用户主动开启的操作会话内允许微信前台交互；离开微信、锁屏、撤销授权时停止。通过 UI 节点定位、滚动、点击、输入、返回与操作结果核验组合完成朋友圈、公众号、小程序、收藏、群管理、搜索等长尾流程。避免收集密码、验证码、支付信息及其他应用界面；付款、账号安全及其他高风险操作交还用户亲自确认。不能保证第三方小程序、定制渲染和版本变更后所有功能均可自动完成。
 
 仍待实现：客户端独立凭据与隔离、持续连接/事件推送、多任务队列、现代 2026-07-28 协议（必须实现 discovery 与路由头校验后再宣称支持）、远程私有 Gateway、完整管理界面以及真机兼容性测试。
+
+
+### Core 2.0 第二批增量
+
+- get_group_member(conversation_id, contact_id)：仅在指定群聊中校验成员身份并读取其群内显示名。
+- add_contact_label(conversation_id, label_name)、remove_contact_label(conversation_id, label_name)：指定已有好友与已有标签，读取原标签列表，仅增删指定标签，并返回本地观察结果；不声称服务端确认。所有操作继续要求逐次确认。
+- 业务工具添加 MCP annotations，区分读取、任务控制和可能产生副作用的操作。注解仅用于客户端提示，不能代替服务端校验或用户授权。
+- Stdio 桥接独立 CI：`python3 -m unittest discover -s tools -p 'test_wekite_mcp_stdio.py' -v`，覆盖普通请求、无响应通知、错误响应 ID、重定向拒绝、无令牌和请求长度限制。使用本地模拟服务器与测试凭据，不读取真机账号。
+- 当前共 40 个工具（2 个诊断与 38 个业务及任务控制工具）。界面自动化尚未接入。
