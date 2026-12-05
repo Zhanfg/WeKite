@@ -3,6 +3,7 @@ package com.github.wekite.features.items.system.servers
 import com.github.wekite.utils.HostInfo
 import java.io.File
 import java.util.UUID
+import java.security.MessageDigest
 
 /** Private, bounded voice-pack library stored inside the WeChat app sandbox. */
 internal object LocalMcpVoiceLibrary {
@@ -21,7 +22,8 @@ internal object LocalMcpVoiceLibrary {
     data class Imported(
         val pack: Pack,
         val transcoded: Boolean,
-        val sourceMime: String
+        val sourceMime: String,
+        val duplicate: Boolean
     )
 
     private fun root(create: Boolean = true): File? {
@@ -33,17 +35,13 @@ internal object LocalMcpVoiceLibrary {
         return canonical
     }
 
-    fun importPack(source: File, originalName: String): Imported {
+    fun importPack(source: File, originalName: String, approved: () -> Boolean = { true }): Imported {
         require(source.isFile && source.length() in 1..MAX_SOURCE_BYTES) { "invalid voice source" }
         val directory = root() ?: error("voice library unavailable")
         val current = list()
-        require(current.size < MAX_PACKS) { "voice library contains the maximum number of packs" }
-        require(current.sumOf { it.bytes } < MAX_TOTAL_BYTES) { "voice library storage limit reached" }
 
         val id = UUID.randomUUID().toString()
-        val safeName = originalName.substringAfterLast('/').substringBeforeLast('.', originalName)
-            .replace(Regex("[^\\p{L}\\p{N} _-]"), "_")
-            .trim().take(48).ifBlank { "voice" }
+        val safeName = sanitizeName(originalName.substringAfterLast('/').substringBeforeLast('.', originalName))
         val temporary = File(directory, "." + id + ".tmp")
         val destination = File(directory, id + "__" + safeName + ".amr")
         val directDuration = runCatching {
@@ -60,11 +58,24 @@ internal object LocalMcpVoiceLibrary {
             }
             val duration = temporary.inputStream().buffered().use(LocalMcpAmr::durationMs)
             require(duration in 20..60_000)
-            require(temporary.length() > 0 && current.sumOf { it.bytes } + temporary.length() <= MAX_TOTAL_BYTES) {
+            check(approved()) { "voice import authorization expired" }
+            val hash = fingerprint(temporary)
+            val existing = current.firstOrNull {
+                it.bytes == temporary.length() && fingerprint(it.file).contentEquals(hash)
+            }
+            if (existing != null) {
+                temporary.delete()
+                return Imported(existing, transcoded, sourceMime, true)
+            }
+            // Include malformed files and abandoned temporary files in the quota.
+            val stored = directory.listFiles().orEmpty().filter { it != temporary && it.isFile }
+            require(stored.count { it.name.endsWith(".amr") } < MAX_PACKS) { "voice library is full" }
+            require(temporary.length() > 0 && stored.sumOf { it.length() } + temporary.length() <= MAX_TOTAL_BYTES) {
                 "voice library storage limit reached"
             }
+            check(approved()) { "voice import authorization expired" }
             check(temporary.renameTo(destination)) { "cannot commit voice pack" }
-            return Imported(Pack(id, safeName, destination, duration, destination.length()), transcoded, sourceMime)
+            return Imported(Pack(id, safeName, destination, duration, destination.length()), transcoded, sourceMime, false)
         } catch (error: Exception) {
             temporary.delete()
             destination.delete()
@@ -101,6 +112,33 @@ internal object LocalMcpVoiceLibrary {
         val directory = root(create = false) ?: return false
         if (pack.file.canonicalFile.parentFile != directory.canonicalFile) return false
         return pack.file.delete()
+    }
+
+    fun rename(id: String, name: String): Pack? {
+        val pack = find(id) ?: return null
+        val safeName = sanitizeName(name)
+        if (safeName == pack.name) return pack
+        val directory = root(create = false) ?: return null
+        val destination = File(directory, id + "__" + safeName + ".amr")
+        if (destination.exists() || !pack.file.renameTo(destination)) return null
+        return pack.copy(name = safeName, file = destination)
+    }
+
+    internal fun sanitizeName(name: String): String =
+        name.replace(Regex("[^\\p{L}\\p{N} _-]"), "_")
+            .trim().take(48).ifBlank { "voice" }
+
+    internal fun fingerprint(file: File): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                digest.update(buffer, 0, size)
+            }
+        }
+        return digest.digest()
     }
 
     private fun isValidId(id: String): Boolean =
