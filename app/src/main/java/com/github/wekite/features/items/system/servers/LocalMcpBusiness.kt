@@ -44,6 +44,10 @@ internal object LocalMcpBusiness {
                 "send_video" -> "选择并发送一个本地视频"
                 "send_sticker" -> "选择并向指定会话发送一个本地表情包（可能以图片发送）"
                 "share_music" -> "向指定会话分享一张音乐卡片"
+                "send_voice" -> "选择一个不超过 60 秒的 AMR-NB 文件并发送语音"
+                "forward_text_copy" -> "核对原会话消息后，以新文本消息发送至指定会话（非原生转发）"
+                "share_video_link" -> "向指定会话分享一个视频链接卡片"
+                "get_message_info" -> "读取指定会话内一条消息的基本元数据"
                 "search_contacts" -> "按关键词查询最多 50 位好友"
                 "search_groups" -> "按关键词查询最多 50 个群聊"
                 "list_contacts_by_label" -> "读取指定标签下最多 50 位好友的 ID"
@@ -60,7 +64,7 @@ internal object LocalMcpBusiness {
             args["conversation_id"]?.let { appendLine("会话 ID：${it.jsonPrimitive.content}") }
             args["keyword"]?.let { appendLine("搜索词：${it.jsonPrimitive.content}") }
             args["after_msg_id"]?.let { appendLine("消息游标：${it.jsonPrimitive.content}") }
-            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url")) {
+            for (key in listOf("enabled", "label_name", "url", "title", "message_id", "steps", "delay_seconds", "contact_id", "music_data_url", "source_conversation_id")) {
                 args[key]?.let { appendLine("$key: ${it.jsonPrimitive.content}") }
             }
             args["text"]?.let { appendLine("完整发送内容："); append(it.jsonPrimitive.content) }
@@ -172,7 +176,7 @@ internal object LocalMcpBusiness {
             expire()
             val candidate = current
             if (!active || candidate?.id != id || phase != "pending") return
-            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker")) != (attachment != null)) return
+            if ((candidate.name in setOf("send_image", "send_file", "send_video", "send_sticker", "send_voice")) != (attachment != null)) return
             phase = if (candidate.name == "schedule_read_workflow") "scheduled" else "running"
             candidate
         }
@@ -250,14 +254,21 @@ internal object LocalMcpBusiness {
             "list_unread" -> LocalMcpQueries.unread()
             "search_messages" -> LocalMcpQueries.search(target, req.args["keyword"]!!.jsonPrimitive.content)
             "poll_new_messages" -> LocalMcpQueries.poll(target, req.args["after_msg_id"]!!.jsonPrimitive.content.let { if (it == "start") null else it.toLong() })
-            "send_image", "send_file", "send_video", "send_sticker" -> buildJsonObject {
+            "send_image", "send_file", "send_video", "send_sticker", "send_voice" -> buildJsonObject {
                 check(WeMessageApi.isActive)
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name in setOf("send_image", "send_sticker"), req.name == "send_video")
                 var accepted = false
                 try {
                     check(synchronized(lock) { active && current?.id == req.id && now() < req.expires })
                     check(WeApi.selfWxId == req.account)
-                    accepted = if (req.name == "send_image") {
+                    accepted = if (req.name == "send_voice") {
+                        val duration = LocalMcpAttachment.voiceDurationMs(selected.file)
+                        check(stillApproved(req))
+                        val submitted = WeMessageApi.sendVoice(target, selected.file.absolutePath, duration)
+                        put("duration_ms", duration)
+                        put("delivery_confirmed", false)
+                        submitted
+                    } else if (req.name == "send_image") {
                         WeMessageApi.sendImage(target, selected.file.absolutePath)
                     } else if (req.name == "send_sticker") {
                         WeMessageApi.sendSticker(target, selected.file.absolutePath)
@@ -438,6 +449,38 @@ internal object LocalMcpBusiness {
                     req.args.getValue("title").jsonPrimitive.content, "",
                     req.args.getValue("url").jsonPrimitive.content,
                     req.args.getValue("music_data_url").jsonPrimitive.content, null))
+            }
+            "get_message_info" -> buildJsonObject {
+                val id = req.args.getValue("message_id").jsonPrimitive.content.toLong()
+                WeDatabaseApi.rawQuery(
+                    "SELECT msgId, type, createTime, isSend FROM message WHERE msgId = ? AND talker = ? LIMIT 1",
+                    arrayOf<Any>(id, target)
+                ).use { cursor ->
+                    check(cursor.moveToFirst())
+                    put("id", cursor.getLong(0).toString())
+                    put("type", cursor.getInt(1))
+                    put("time_ms", cursor.getLong(2))
+                    put("outgoing", cursor.getInt(3) != 0)
+                }
+            }
+            "forward_text_copy" -> buildJsonObject {
+                check(WeMessageApi.isActive)
+                val source = req.args.getValue("source_conversation_id").jsonPrimitive.content
+                val id = req.args.getValue("message_id").jsonPrimitive.content.toLong()
+                val expected = req.args.getValue("text").jsonPrimitive.content
+                val original = WeDatabaseApi.rawQuery(
+                    "SELECT content FROM message WHERE msgId = ? AND talker = ? AND type = 1 LIMIT 1",
+                    arrayOf<Any>(id, source)
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                check(original == expected && stillApproved(req))
+                put("queued", WeMessageApi.sendText(target, expected))
+                put("native_forward", false)
+            }
+            "share_video_link" -> buildJsonObject {
+                check(WeMessageApi.isActive && stillApproved(req))
+                put("queued", WeMessageApi.shareVideo(target,
+                    req.args.getValue("title").jsonPrimitive.content, "",
+                    req.args.getValue("url").jsonPrimitive.content, null))
             }
             "send_text" -> buildJsonObject {
                 check(WeMessageApi.isActive)
