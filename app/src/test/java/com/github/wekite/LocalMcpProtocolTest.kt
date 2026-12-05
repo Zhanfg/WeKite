@@ -160,6 +160,25 @@ class LocalMcpProtocolTest {
         assertEquals(true, schema.getValue("voice_codec_capabilities")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
         assertEquals(false, schema.getValue("send_voice")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
     }
+    @Test fun voiceLibraryToolsAreScopedAndTyped() {
+        val tools = com.github.wekite.features.items.system.servers.LocalMcpBusinessTools
+        val id = "12345678-1234-1234-1234-123456789abc"
+        assertTrue(tools.valid("voice_library_list", buildJsonObject {}))
+        assertTrue(tools.valid("voice_library_import", buildJsonObject {}))
+        assertFalse(tools.valid("voice_library_import", buildJsonObject { put("path", "/private") }))
+        assertTrue(tools.valid("voice_library_delete", buildJsonObject { put("voice_id", id) }))
+        assertFalse(tools.valid("voice_library_delete", buildJsonObject { put("voice_id", "../../private") }))
+        assertTrue(tools.valid("voice_library_send", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("voice_id", id)
+        }))
+        assertFalse(tools.valid("voice_library_send", buildJsonObject {
+            put("conversation_id", "wxid_test"); put("voice_id", "invalid")
+        }))
+        val schemas = tools.schemas().associateBy { it["name"]!!.jsonPrimitive.content }
+        assertTrue(schemas.getValue("voice_library_list")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+        assertFalse(schemas.getValue("voice_library_import")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+        assertFalse(schemas.getValue("voice_library_delete")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -191,7 +210,7 @@ class LocalMcpProtocolTest {
     @Test fun authenticatedBusinessListsTools() {
         val result = LocalMcpProtocol.handle("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""", "test",
             business = { _, _ -> buildJsonObject {} })!!
-        assertEquals(51, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
+        assertEquals(55, result["result"]!!.jsonObject["tools"]!!.jsonArray.size)
     }
     @Test fun anonymousBusinessDenied() {
         assertEquals(-32602, call("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_account"}}""")["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
