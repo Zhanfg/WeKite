@@ -40,6 +40,8 @@ internal object LocalMcpAttachment {
                 put("mime_type", kotlinx.serialization.json.JsonPrimitive(mime))
                 put("size_bytes", kotlinx.serialization.json.JsonPrimitive(file.length()))
                 put("amr_nb_send_eligible", kotlinx.serialization.json.JsonPrimitive(amrDuration != null))
+                put("amr_nb_encoder_available", kotlinx.serialization.json.JsonPrimitive(LocalMcpAudioTranscoder.hasAmrNbEncoder()))
+                put("can_transcode_to_amr_nb", kotlinx.serialization.json.JsonPrimitive(LocalMcpAudioTranscoder.canTranscode(mime)))
                 if (amrDuration != null) put("amr_frame_duration_ms", kotlinx.serialization.json.JsonPrimitive(amrDuration))
             }
         } finally {
