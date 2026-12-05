@@ -33,7 +33,8 @@ internal object LocalMcpAttachment {
             check(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
             val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: error("unknown audio duration")
-            val mime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+            val mime = LocalMcpAudioTranscoder.sourceMime(file)
+                ?: retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
             val amrDuration = runCatching { voiceDurationMs(file) }.getOrNull()
             return kotlinx.serialization.json.buildJsonObject {
                 put("duration_ms", kotlinx.serialization.json.JsonPrimitive(duration))
