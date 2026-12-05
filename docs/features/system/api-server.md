@@ -102,3 +102,13 @@ run_read_workflow 接受 conversation_id 和 steps（逗号分隔，最多三个
 - send_voice：改为解析 AMR-NB 存储帧计算时长（每帧 20 ms，最多 3000 帧），拒绝错误头、保留帧类型、截断及超限。帧结构有效不代表内容或播放质量已验证。
 - 语音确认界面增加手机端试听按钮：使用 Android MediaPlayer，用户主动启动，退出确认弹窗或应用进入后台时释放；试听 URI 与发送时的读取来自同一个用户选定 URI，但内容提供者理论上可以改变内容，因此不声称字节级一致。
 - 新增 AMR 边界及 voice_info 参数回归测试。当前 50 个工具。暂未接入 FunBox 源码、SILK 编解码、音频转码、TTS 或持久化语音库。仍需 Android 真机验证。
+
+
+### Core 2.0 第六批：本地音频转码
+
+- send_voice 现在接受用户在手机上选择的本地音频：如果文件通过严格 AMR-NB 帧校验则直接发送；否则使用 Android MediaExtractor / MediaCodec 解码、单声道混音、线性重采样至 8 kHz PCM16，再通过设备 AMR-NB 编码器输出 12.2 kbps AMR-NB，最后调用 WeMessageApi.sendVoice。
+- 转码受设备已安装编解码器限制；不支持的输入格式或设备缺少 AMR-NB encoder 时明确失败，不静默降级为其他编码。最长 60 秒、输入文件 10 MiB、输出约 1.1 MiB 上限，转码最长 120 秒；转换文件仅暂存于本次附件目录，调用结束后清理。
+- voice_info 额外报告本机 AMR-NB 编码器、源格式解码器和转码可用性。
+- voice_codec_capabilities 返回设备可用音频解码 MIME、AMR-NB 编码器状态和输出参数；不读取聊天内容。
+- 新增 PCM 重采样单元测试（8/16/44.1/48 kHz）、输出字节序、时长上限和工具只读注解测试。工具总数 51。
+- Android MediaCodec 在设备间的实际支持仍需真机验证；本实现没有集成 FunBox/Wtonec 私有 APK、二进制或资源。FunBox 的 Xposed-Modules-Repo 仓库目前仅含 README，未发现可直接复用的语音源码。
