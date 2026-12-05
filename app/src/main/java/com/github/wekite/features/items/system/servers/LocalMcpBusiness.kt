@@ -221,7 +221,7 @@ internal object LocalMcpBusiness {
     private fun execute(req: Request, attachment: Uri?): JsonElement {
         check(stillApproved(req))
         val target = req.args["conversation_id"]?.jsonPrimitive?.content.orEmpty()
-        if (req.name !in setOf("get_account", "voice_info")) check(WeDatabaseApi.isReady)
+        if (req.name !in setOf("get_account", "voice_info", "voice_codec_capabilities")) check(WeDatabaseApi.isReady)
         return when (req.name) {
             "get_account" -> buildJsonObject { put("account_id", req.account) }
             "list_contacts" -> buildJsonArray {
@@ -264,6 +264,16 @@ internal object LocalMcpBusiness {
                     selected.file.parentFile?.deleteRecursively()
                 }
             }
+            "voice_codec_capabilities" -> buildJsonObject {
+                putJsonArray("audio_decoders") {
+                    LocalMcpAudioTranscoder.audioDecoders().forEach { add(JsonPrimitive(it)) }
+                }
+                put("amr_nb_encoder_available", LocalMcpAudioTranscoder.hasAmrNbEncoder())
+                put("target_sample_rate_hz", 8_000)
+                put("target_channels", 1)
+                put("target_bitrate_bps", 12_200)
+                put("max_duration_ms", 60_000)
+            }
             "send_image", "send_file", "send_video", "send_sticker", "send_voice" -> buildJsonObject {
                 check(WeMessageApi.isActive)
                 val selected = LocalMcpAttachment.stage(attachment ?: error("missing selection"), req.name in setOf("send_image", "send_sticker"), req.name == "send_video")
@@ -272,12 +282,35 @@ internal object LocalMcpBusiness {
                     check(synchronized(lock) { active && current?.id == req.id && now() < req.expires })
                     check(WeApi.selfWxId == req.account)
                     accepted = if (req.name == "send_voice") {
-                        val duration = LocalMcpAttachment.voiceDurationMs(selected.file)
                         check(stillApproved(req))
-                        val submitted = WeMessageApi.sendVoice(target, selected.file.absolutePath, duration)
-                        put("duration_ms", duration)
-                        put("delivery_confirmed", false)
-                        submitted
+                        val directDuration = runCatching { LocalMcpAttachment.voiceDurationMs(selected.file) }.getOrNull()
+                        var convertedFile: java.io.File? = null
+                        val voiceFile: java.io.File
+                        val duration: Int
+                        if (directDuration != null) {
+                            voiceFile = selected.file
+                            duration = directDuration
+                            put("transcoded", false)
+                        } else {
+                            val destination = java.io.File(selected.file.parentFile, "voice-converted.amr")
+                            val conversion = LocalMcpAudioTranscoder.convertToAmrNb(selected.file, destination)
+                            convertedFile = destination
+                            voiceFile = destination
+                            duration = conversion.durationMs
+                            put("transcoded", true)
+                            put("source_mime_type", conversion.sourceMime)
+                            put("encoder", conversion.encoderName)
+                            put("output_bytes", conversion.outputBytes)
+                        }
+                        try {
+                            check(stillApproved(req))
+                            val submitted = WeMessageApi.sendVoice(target, voiceFile.absolutePath, duration)
+                            put("duration_ms", duration)
+                            put("delivery_confirmed", false)
+                            submitted
+                        } finally {
+                            convertedFile?.delete()
+                        }
                     } else if (req.name == "send_image") {
                         WeMessageApi.sendImage(target, selected.file.absolutePath)
                     } else if (req.name == "send_sticker") {
