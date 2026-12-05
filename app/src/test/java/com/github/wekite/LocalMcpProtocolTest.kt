@@ -11,6 +11,18 @@ class LocalMcpProtocolTest {
         val result = call("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
         assertEquals("2025-06-18", result["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content)
     }
+    @Test fun rejectsNonStringProtocolVersion() {
+        for (version in listOf("123", "true", "null", "{}")) {
+            val response = call("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":$version}}""")
+            assertEquals(-32602, response["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        }
+    }
+    @Test fun rejectsNonStringToolName() {
+        for (name in listOf("123", "true", "null", "{}")) {
+            val response = call("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":$name}}""")
+            assertEquals(-32602, response["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        }
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
