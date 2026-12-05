@@ -51,6 +51,7 @@ internal object LocalMcpBusinessTools {
         Spec("forward_text_copy", "Verify original text then send one approved copy, not native forwarding", listOf("conversation_id", "source_conversation_id", "message_id", "text")),
         Spec("share_video_link", "Share one approved HTTPS video link card", listOf("conversation_id", "title", "url")),
         Spec("get_message_info", "Read metadata for one approved message in a specified conversation", listOf("conversation_id", "message_id")),
+        Spec("voice_info", "Select one local audio file on the phone and approve metadata inspection; no audio content is exported"),
         Spec("request_result", "Poll an approved request; completed results are returned once", listOf("request_id"))
     )
     fun contains(name: String?) = specs.any { it.name == name }
