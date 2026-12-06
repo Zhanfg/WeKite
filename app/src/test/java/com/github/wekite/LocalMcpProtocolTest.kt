@@ -204,6 +204,22 @@ class LocalMcpProtocolTest {
         val schemas = tools.schemas().associateBy { it["name"]!!.jsonPrimitive.content }
         assertFalse(schemas.getValue("voice_library_rename")["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
     }
+    @Test fun privacyCountersMeasureOnlyValidIntervals() {
+        val meter = com.github.wekite.features.items.system.servers.LocalPrivacyTraffic
+        fun sample(time: Long, tx: Long, rx: Long) =
+            com.github.wekite.features.items.system.servers.LocalPrivacyTraffic.Sample(time, tx, rx)
+        val start = sample(1_000, 100, 200)
+        val delta = meter.compare(start, sample(4_000, 140, 270))!!
+        assertEquals(3_000L, delta.elapsedMs)
+        assertEquals(40L, delta.txBytes)
+        assertEquals(70L, delta.rxBytes)
+        assertEquals(0L, meter.compare(start, start)!!.txBytes)
+        assertNull(meter.compare(start, sample(4_000, -1, 270)))
+        assertNull(meter.compare(start, sample(4_000, 99, 270)))
+        assertNull(meter.compare(start, sample(4_000, 140, 199)))
+        assertNull(meter.compare(start, sample(999, 140, 270)))
+        assertNull(meter.compare(sample(0, -1, 0), start))
+    }
     @Test fun listsOnlyDiagnostics() {
         val result = call("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = result["result"]!!.jsonObject["tools"]!!.jsonArray
