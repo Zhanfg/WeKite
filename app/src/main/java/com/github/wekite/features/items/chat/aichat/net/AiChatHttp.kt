@@ -27,6 +27,7 @@ object AiChatHttp {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
@@ -84,9 +85,9 @@ object AiChatHttp {
 
             override fun onResponse(call: Call, response: Response) {
                 if (!cont.isActive) { response.close(); return }
-                val bodyStr = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                val bodyStr = response.use { runCatching { it.body?.string().orEmpty() }.getOrDefault("") }
                 val outcome = runCatching {
-                    check(response.isSuccessful) { humanizeError(response.code, bodyStr) }
+                    check(response.isSuccessful) { humanizeError(response.code) }
                     if (bodyStr.isBlank()) throw IllegalStateException("服务返回空响应")
                     bodyStr
                 }
@@ -96,20 +97,16 @@ object AiChatHttp {
     }
 
     /** 把常见 HTTP 码翻成用户能行动的提示（参考 yanwai 的错误分诊，文案自写）。 */
-    private fun humanizeError(code: Int, body: String): String {
-        val detail = runCatching {
-            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty().take(120)
-        }.getOrDefault("")
-        val reason = when (code) {
+    private fun humanizeError(code: Int): String {
+        WeLogger.w(TAG, "http status $code")
+        return when (code) {
             401 -> "API Key 无效，请检查 Key 与渠道是否对应"
-            402 -> "账户额度不足，请充值或更换模型"
-            403 -> "账户或模型未授权，请到渠道控制台检查"
-            404, 422 -> "接口地址或模型不受支持，请检查配置"
-            429 -> "请求过于频繁或额度受限，请稍后重试"
+            402 -> "账户额度不足"
+            403 -> "账户或模型未授权"
+            404, 422 -> "接口地址或模型不受支持"
+            429 -> "请求过于频繁或额度受限"
             in 500..599 -> "模型服务暂时不可用（$code）"
             else -> "请求失败（HTTP $code）"
         }
-        WeLogger.w(TAG, "http $code: $detail")
-        return if (detail.isNotBlank()) "$reason：$detail" else reason
     }
 }

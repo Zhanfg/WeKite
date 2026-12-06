@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, prototype/ai-reply-v1]
   workflow_dispatch:
 
 jobs:
@@ -56,6 +56,9 @@ jobs:
           else
             echo "no keystore secret, using debug signing"
           fi
+
+      - name: Test AI reply prototype
+        run: ./gradlew :app:testStandardDebugUnitTest --tests com.github.wekite.AiReplyPrototypeTest
 
       - name: Build APK
         run: ./gradlew assembleStandardRelease --warning-mode all --rerun-tasks

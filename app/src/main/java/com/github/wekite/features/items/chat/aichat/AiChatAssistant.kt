@@ -153,10 +153,12 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
                 )
                 val content = org.json.JSONObject(body).optJSONArray("choices")
                     ?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+                check(content.isNotBlank()) { "模型未返回文本" }
                 "✅ LLM 可用：${content.take(40)}"
             }
         } catch (e: Exception) {
-            WeLogger.e(TAG, "test connection failed ($kind)", e)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            WeLogger.w(TAG, "test connection failed ($kind)")
             "❌ 失败：${e.message?.take(160)}"
         }
     }
@@ -274,6 +276,8 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
         var llmKey by remember { mutableStateOf(AiChatConfig.llmApiKey) }
         var llmModel by remember { mutableStateOf(AiChatConfig.llmModel) }
         var jevKey by remember { mutableStateOf(AiChatConfig.jevApiKey) }
+        var jevEndpoint by remember { mutableStateOf(AiChatConfig.jevEndpoint) }
+        var jevModel by remember { mutableStateOf(AiChatConfig.jevModel) }
         var testResult by remember { mutableStateOf("") }
         var advanced by remember { mutableStateOf(false) }
         var quietStart by remember { mutableStateOf(AiChatConfig.quietHoursStart) }
@@ -336,6 +340,7 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
                 value = llmKey,
                 onValueChange = { llmKey = it; AiChatConfig.llmApiKey = cleanKey(it) },
                 label = { Text("API Key") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -348,12 +353,12 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ test("llm") }) { Text("测试") }
-                Text("实际请求：${AiChatConfig.llmUrl}", style = MaterialTheme.typography.bodySmall)
+                Text("实际请求：${AiEndpoint.resolve(llmEndpoint, "/v1/chat/completions").ifBlank { "地址无效" }}", style = MaterialTheme.typography.bodySmall)
             }
 
             // ---- 情绪线路：JEV（可选）----
             // 同一把 JEV 配置供两个用途：情绪概率 + 回复优选（两者互相独立，见 AiChatConfig）
-            SectionTitle("JEV 决策线路（可选，OpenRouter Key 即可）")
+            SectionTitle("JEV 决策线路（可选，自定义接口）")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 var useJev by remember { mutableStateOf(AiChatConfig.useJev) }
                 Switch(
@@ -374,15 +379,31 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
                 )
             }
             OutlinedTextField(
+                value = jevEndpoint,
+                onValueChange = { jevEndpoint = it; AiChatConfig.jevEndpoint = it.trim() },
+                label = { Text("JEV Base URL / systemone 完整地址") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = jevModel,
+                onValueChange = { jevModel = it; AiChatConfig.jevModel = it.trim() },
+                label = { Text("JEV Model ID") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Text("支持 HTTPS；HTTP 仅允许本机回环。接口须兼容 systemone choice 协议。", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
                 value = jevKey,
                 onValueChange = { jevKey = it; AiChatConfig.jevApiKey = cleanKey(it) },
-                label = { Text("OpenRouter / JEV Key") },
+                label = { Text("JEV API Key") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ test("jev") }) { Text("测试") }
-                Text("实际请求：${AiChatConfig.jevUrl}", style = MaterialTheme.typography.bodySmall)
+                Text("实际请求：${AiEndpoint.resolve(jevEndpoint, "/v1/systemone").ifBlank { "地址无效" }}", style = MaterialTheme.typography.bodySmall)
             }
 
             if (testResult.isNotBlank()) {
@@ -405,9 +426,7 @@ object AiChatAssistant : ClickableFeature(), WeChatMessageViewApi.ICreateViewLis
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
-            StepperRow("一次发送条数", AiChatConfig.autoReplySends, 1, 3, "条") {
-                AiChatConfig.autoReplySends = it
-            }
+            Text("本原型每次自动回复只发送一条候选；发送结果仅代表本地提交。", style = MaterialTheme.typography.bodySmall)
             StepperRow("发送前等待", AiChatConfig.autoReplyDelaySec, 3, 60, "秒（可撤回窗口）") {
                 AiChatConfig.autoReplyDelaySec = it
             }

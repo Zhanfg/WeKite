@@ -1,6 +1,7 @@
 package com.github.wekite.features.items.chat.aichat
 
 import android.content.ContentValues
+import com.github.wekite.features.api.core.WeApi
 import com.github.wekite.features.api.core.WeDatabaseApi
 import com.github.wekite.features.api.core.WeDatabaseListenerApi
 import com.github.wekite.features.api.core.WeMessageApi
@@ -11,6 +12,9 @@ import com.github.wekite.features.items.chat.aichat.protocol.IntentQuestions
 import com.github.wekite.features.items.chat.aichat.protocol.ReplyProtocol
 import com.github.wekite.features.items.chat.aichat.protocol.ReplyValuation
 import com.github.wekite.utils.WeLogger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,6 +69,8 @@ object ChatAiEngine {
 
     private val states = ConcurrentHashMap<String, State>()
     private val running = ConcurrentHashMap<String, Job>()
+    private val jobLock = Any()
+    @Volatile private var started = false
     private val lastReplyAt = ConcurrentHashMap<String, Long>()
     private val dailyCount = ConcurrentHashMap<String, MutableMap<String, Int>>()
 
@@ -81,14 +87,18 @@ object ChatAiEngine {
     }
 
     fun start() {
+        started = true
         WeDatabaseListenerApi.addListener(insertListener)
         WeLogger.i(TAG, "engine started")
     }
 
     fun stop() {
         WeDatabaseListenerApi.removeListener(insertListener)
-        running.values.forEach { it.cancel() }
-        running.clear()
+        synchronized(jobLock) {
+            started = false
+            running.values.forEach { it.cancel() }
+            running.clear()
+        }
         WeLogger.i(TAG, "engine stopped")
     }
 
@@ -129,12 +139,23 @@ object ChatAiEngine {
     fun clear(talker: String) {
         states.remove(talker)
         BubbleCard.clear(talker)
-        running.remove(talker)?.cancel()
+        synchronized(jobLock) { running.remove(talker)?.cancel() }
     }
 
     /** 用户手动重试（面板上的「重试」）。 */
     fun retry(talker: String) {
-        running.put(talker, scope.launch { runAnalyze(talker, 0L, AiChatStore.isAutoReplyOn(talker)) })
+        // 手动重试只重新生成建议，不自动重发。
+        launchAnalysis(talker, 0L, false)
+    }
+
+    private fun launchAnalysis(talker: String, msgId: Long, auto: Boolean) {
+        synchronized(jobLock) {
+            if (!started) return
+            running.remove(talker)?.cancel()
+            val job = scope.launch(start = CoroutineStart.LAZY) { runAnalyze(talker, msgId, auto) }
+            running[talker] = job
+            job.start()
+        }
     }
 
     // ==================== 锁屏补扫（v3.56）====================
@@ -211,17 +232,17 @@ object ChatAiEngine {
     private fun onIncoming(values: ContentValues) {
         val talker = values.getAsString("talker") ?: return
         // 自己发出的消息不触发分析（自动回复的打标在发送时就已登记，见 AutoReplyMarker）
-        if (values.getAsInteger("isSend") == 1) return
+        if (!started || values.getAsInteger("isSend") != 0) return
         val type = values.getAsInteger("type") ?: return
-        if (type != TYPE_TEXT && type != TYPE_VOICE) return
+        if (type != TYPE_TEXT) return // 原型仅自动处理已明确定位的文本
 
         val analyze = AiChatStore.isAnalyzeOn(talker)
         val auto = AiChatStore.isAutoReplyOn(talker)
         if (!analyze && !auto) return
 
-        val msgId = values.getAsLong("msgId") ?: 0L
+        val msgId = values.getAsLong("msgId")?.takeIf { it > 0 } ?: return
         val content = values.getAsString("content").orEmpty()
-        maybeCatchUpUnanalyzed(talker, msgId)
+        // 历史补扫不参与本原型自动回复，避免旧消息和新消息并发发送。
         // 诊断日志（D 级，2026-09-30 降噪定案）：每条消息必打，活跃群一天数百条；
         // 群消息多时这就是日志膨胀主力（实测 686 条/5.5h）。排查「没反应」开「详细日志」看这行
         WeLogger.d(TAG, "incoming talker=$talker type=$type msgId=$msgId analyze=$analyze auto=$auto len=${content.length}")
@@ -260,11 +281,7 @@ object ChatAiEngine {
             return
         }
 
-        if (running[talker]?.isActive == true) {
-            // 同一聊天同时只跑一个：自动回复必须处理，纯分析可跳过
-            if (!auto) { WeLogger.i(TAG, "skip: previous still running talker=$talker"); return }
-        }
-        running.put(talker, scope.launch { runAnalyze(talker, msgId, auto) })
+        launchAnalysis(talker, msgId, auto)
     }
 
     private suspend fun runAnalyze(
@@ -281,7 +298,7 @@ object ChatAiEngine {
         try {
             slots.withPermit { runPipeline(talker, msgId, auto, forceTarget) }
         } catch (e: kotlinx.coroutines.CancellationException) {
-            states.remove(talker)
+            throw e
         } catch (e: Throwable) {
             WeLogger.e(TAG, "pipeline failed talker=$talker", e)
             if (show) {
@@ -289,7 +306,7 @@ object ChatAiEngine {
                 putMsgState(talker, msgId, State.Failed(e.message ?: "分析失败"))
             }
         } finally {
-            running.remove(talker)
+            currentCoroutineContext()[Job]?.let { running.remove(talker, it) }
         }
     }
 
@@ -299,7 +316,8 @@ object ChatAiEngine {
         val isGroup = ContextBuilder.isGroupTalker(talker)
         val t0 = System.currentTimeMillis()
         delay(250)  // 等 DB 行稳定（原 800ms，实测偏保守；语音转写多数在插入时已就绪）
-        val latest = forceTarget ?: latestIncoming(talker, isGroup)
+        val account = WeApi.selfWxId
+        val latest = forceTarget ?: latestIncoming(talker, isGroup, triggerMsgId)
         if (latest == null) {
             WeLogger.i(TAG, "no readable incoming message talker=$talker")
             if (AiChatStore.isAnalyzeOn(talker)) {
@@ -321,8 +339,14 @@ object ChatAiEngine {
         // 1) JEV 情绪（可选）
         var emotionLine = "未启用情绪判断"
         if (AiChatConfig.useJev && AiChatConfig.jevConfigured) {
-            val body = AiChatHttp.jevExchange(IntentQuestions.payload(state, AiChatConfig.jevModel))
-            emotionLine = IntentQuestions.formatOutcome(IntentQuestions.parse(body))
+            try {
+                val body = AiChatHttp.jevExchange(IntentQuestions.payload(state, AiChatConfig.jevModel))
+                emotionLine = IntentQuestions.formatOutcome(IntentQuestions.parse(body))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emotionLine = "JEV 情绪判断不可用"
+            }
         }
         val tJev = System.currentTimeMillis()
 
@@ -390,48 +414,36 @@ object ChatAiEngine {
         // 3) 自动回复（双闸已在触发处判定；发送前再查一次）。
         // 拦截原因写进卡片 note（用户 2026-09-29：「不自动回了」看不出原因 ⇒ 直接在 UI 说明）。
         var autoSent = false
-        val blockReason = if (auto) autoBlockReason(talker) else null
-        val note = noteBuilder + if (blockReason != null) {
-            "未自动回复：$blockReason。"
-        } else ""
-        if (auto && parsed.replies.isNotEmpty() && blockReason == null) {
-            val base = AiChatConfig.autoReplyDelaySec.coerceIn(3, 60) * 1000L
-            delay(base + (0L..2000L).random())
-            if (AiChatStore.isAutoReplyOn(talker)) {
-                var sent = 0
-                // 优选命中的那条排最前，其余保持原顺序（v3.64）：默认只发 1 条 ⇒ 等价于「发优选结果」；
-                // 用户把「一次发送条数」调到 2-3 时，优选那条也仍是第一条。
-                val pickedIdx = valuation?.index
-                val ordered = if (pickedIdx != null && pickedIdx in parsed.replies.indices) {
-                    listOf(parsed.replies[pickedIdx]) + parsed.replies.filterIndexed { i, _ -> i != pickedIdx }
-                } else {
-                    parsed.replies
-                }
-                // 候选只挑前 N 条发（默认 1）——见 AiChatConfig.autoReplySends 的说明
-                val toSend = ordered.take(AiChatConfig.autoReplySends.coerceIn(1, 3))
-                for (r in toSend) {
-                    if (sent > 0) delay(1200L + (0L..1300L).random())
-                    var ok = WeMessageApi.sendText(talker, r)
-                    if (!ok) {
-                        // 偶发失败（09-28 日志实测 3 条里 1 条 ok=false）：等一拍重试一次再放弃
-                        delay(1000)
-                        ok = WeMessageApi.sendText(talker, r)
-                        WeLogger.i(TAG, "AUDIT auto send retried talker=$talker ok=$ok text=${r.take(40)}")
-                    } else {
-                        WeLogger.i(TAG, "AUDIT auto send talker=$talker ok=true text=${r.take(40)}")
+        var blockReason: String? = null
+        if (auto) {
+            blockReason = autoBlockReason(talker)
+            val reply = AutoReplyDecision.choose(parsed.replies, valuationOn, valuation?.index, valuation?.rejected == true)
+            if (blockReason == null && reply == null) blockReason = "没有可自动发送的候选或 JEV 拒绝"
+            if (blockReason == null && reply != null) {
+                delay(AiChatConfig.autoReplyDelaySec.coerceIn(3, 60) * 1000L)
+                currentCoroutineContext().ensureActive()
+                val thisJob = currentCoroutineContext()[Job]
+                synchronized(jobLock) {
+                    blockReason = when {
+                        !started || running[talker] !== thisJob || !AiChatStore.isAutoReplyOn(talker) -> "自动回复已停止"
+                        account.isBlank() || WeApi.selfWxId != account -> "账号已切换"
+                        !latestUnanswered(talker, latest.first) -> "消息已变化或用户已回复"
+                        else -> autoBlockReason(talker)
                     }
-                    if (!ok) break
-                    // 发送成功即在该消息下方插一条系统提示（防撤回同款机制，仅本机可见）
-                    AutoReplyMarker.markSent(talker, r)
-                    sent++
-                }
-                if (sent > 0) {
-                    lastReplyAt[talker] = System.currentTimeMillis()
-                    bumpDaily(talker)
-                    autoSent = true
+                    if (blockReason == null) {
+                        // 不重试不明确的发送结果；queued 不代表对方已收到。
+                        val ok = WeMessageApi.sendText(talker, reply)
+                        if (ok) {
+                            lastReplyAt[talker] = System.currentTimeMillis()
+                            bumpDaily(talker)
+                            autoSent = true
+                            runCatching { AutoReplyMarker.markSent(talker, reply) }
+                        } else blockReason = "宿主未确认入队"
+                    }
                 }
             }
         }
+        val note = noteBuilder + if (blockReason != null) "未自动回复：$blockReason。" else ""
 
         // 静默模式：结果只落日志（排查用），不进 states/byMsg，不挂卡
         if (AiChatStore.isAnalyzeOn(talker)) {
@@ -458,6 +470,7 @@ object ChatAiEngine {
 
     /** 自动回复的拦截原因；null = 允许发送（理由同时用于卡片 note 展示）。 */
     private fun autoBlockReason(talker: String): String? {
+        if (!AiChatStore.isAutoReplyOn(talker)) return "自动回复未开启"
         val now = System.currentTimeMillis()
         val cooldown = AiChatConfig.autoReplyCooldownSec.coerceAtLeast(10) * 1000L
         lastReplyAt[talker]?.let { if (now - it < cooldown) { WeLogger.i(TAG, "auto blocked: cooldown talker=$talker"); return "冷却中" } }
@@ -467,7 +480,7 @@ object ChatAiEngine {
         // 白名单的角色随触发模式变（用户 2026-09-29 定稿）：
         // - 群聊「只回@我」：白名单是**额外触发通道**（@我 或 关键词，任一即发）
         // - 群聊「所有消息也处理」/单聊：消息本就在处理范围内，白名单**不再拦截**
-        if (keywords.isNotEmpty() && ContextBuilder.isGroupTalker(talker) && !AiChatStore.isGroupAllMessages(talker)) {
+        if (ContextBuilder.isGroupTalker(talker) && !AiChatStore.isGroupAllMessages(talker)) {
             val latest = latestIncoming(talker, true)
             val body = latest?.second.orEmpty()
             val atMe = latest != null &&
@@ -498,7 +511,7 @@ object ChatAiEngine {
     }
 
     private fun parseHm(text: String): Int? = text.split(':').takeIf { it.size == 2 }?.let { (h, m) ->
-        h.toIntOrNull()?.let { hh -> m.toIntOrNull()?.let { mm -> hh * 60 + mm } }
+        h.toIntOrNull()?.let { hh -> m.toIntOrNull()?.let { mm -> if (hh in 0..23 && mm in 0..59) hh * 60 + mm else null } }
     }
 
     private fun dailyCount(talker: String): Int = dailyCount[talker]?.get(todayKey()) ?: 0
@@ -525,13 +538,19 @@ object ChatAiEngine {
     // ==================== 上下文辅助 ====================
 
     /** (msgId, 正文, 发送者显示名)；取最新一条对方文本消息。 */
-    private fun latestIncoming(talker: String, isGroup: Boolean): Triple<Long, String, String>? {
+    private fun latestUnanswered(talker: String, messageId: Long): Boolean = runCatching {
+        val latest = WeDatabaseApi.getMessages(talker, pageIndex = 1, pageSize = 1).firstOrNull()
+        latest != null && latest.isSend == 0 && latest.msgId == messageId && latest.typeCode == TYPE_TEXT
+    }.getOrDefault(false)
+
+    private fun latestIncoming(talker: String, isGroup: Boolean, targetId: Long = 0L): Triple<Long, String, String>? {
         val msgs = try {
             WeDatabaseApi.getMessages(talker, pageIndex = 1, pageSize = 8)
         } catch (e: Exception) {
             WeLogger.e(TAG, "read messages failed", e); return null
         }
         for (m in msgs) {
+            if (targetId > 0L && m.msgId != targetId) continue
             if (m.isSend == 1) continue
             if (m.typeCode != TYPE_TEXT) continue
             var text = m.content

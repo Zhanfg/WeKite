@@ -67,22 +67,5 @@ object AiChatConfig {
     /** 至少一条线路可用 */
     val anyConfigured: Boolean get() = (useJev && jevConfigured) || llmConfigured
 
-    private val VERSION_TAIL = Regex("""/v\d+$""")
-
-    /**
-     * 用户填的地址 → 可直接请求的完整地址。
-     * - 已含 `/chat/completions` / `/completions` / `/systemone` ⇒ 原样用
-     * - 以 `/vN` 结尾 ⇒ 补 [defaultPath] 的末段（`/chat/completions` 或 `/systemone`）
-     * - 否则 ⇒ 补 [defaultPath] 全路径（缺省 `/v1/chat/completions`）
-     */
-    fun resolveEndpoint(raw: String, defaultPath: String): String {
-        val s = raw.trim()
-        if (s.isEmpty()) return ""
-        if (s.endsWith("/chat/completions") || s.endsWith("/completions") ||
-            s.endsWith("/systemone") || s.endsWith("/responses")
-        ) return s
-        val b = s.trimEnd('/')
-        val tail = defaultPath.substringAfterLast('/')  // chat/completions | systemone
-        return if (VERSION_TAIL.containsMatchIn(b)) "$b/$tail" else "$b$defaultPath"
-    }
+    fun resolveEndpoint(raw: String, defaultPath: String): String = AiEndpoint.resolve(raw, defaultPath)
 }

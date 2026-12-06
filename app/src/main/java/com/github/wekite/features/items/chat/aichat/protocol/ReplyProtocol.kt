@@ -25,7 +25,7 @@ object ReplyProtocol {
         "system" to buildString {
             append("你在替机主用微信聊天，对方看到的必须是机主本人的口吻，看不出代写。做两件事：\n")
             append("1) 解读对方这句话可能的意思（标注为推测，信息不足就说无法判断，不编造事实）；\n")
-            append("2) 给出 N 条可直接发送的回复，按语意和停顿分成 1-${count.coerceIn(1, 6)} 条短消息。\n")
+            append("2) 给出 1-${count.coerceIn(1, 6)} 条彼此独立、可单独发送的候选回复；没有合适回复时返回空数组。\n")
             append("风格硬规则：\n")
             append("- 短。多数回复 20 字以内，能两个字就两个字。\n")
             append("- 几乎不打句号，少用标点，语气靠字和空格。\n")
@@ -56,13 +56,13 @@ object ReplyProtocol {
         val replies = buildList {
             val arr = obj.optJSONArray("replies") ?: JSONArray()
             for (i in 0 until arr.length()) {
-                val s = arr.optString(i).trim()
-                if (s.isNotBlank() && s.length <= 200) add(s)
+                val s = (arr.opt(i) as? String)?.trim() ?: continue
+                if (s.isNotBlank() && s.length <= 60 && s.none { it.isISOControl() }) add(s)
             }
         }
         require(reading.isNotBlank() || replies.isNotEmpty()) { "模型没有返回可用的解读或建议" }
         // 提示词的「1-N 条」是软约束，模型偶尔超发（temp 0.9 实测 5-6 条）⇒ 解析端硬夹取
-        return Analysis(reading, replies.take(maxReplies.coerceIn(1, 6)))
+        return Analysis(reading, replies.distinct().take(maxReplies.coerceIn(1, 6)))
     }
 
     private fun extractMessage(body: String): String {
